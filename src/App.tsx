@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { onAuthStateChanged, type User } from 'firebase/auth';
 import { doc, getDoc } from 'firebase/firestore';
 import { auth, db } from './firebase';
@@ -29,6 +29,60 @@ function AppShell() {
   const [favoriteIds, setFavoriteIds] = useState<Set<string>>(new Set());
   const [selectedComic, setSelectedComic] = useState<ComicWork | null>(null);
   const [readerReturnView, setReaderReturnView] = useState<AppView>('catalog');
+  const [pendingFavoriteComic, setPendingFavoriteComic] = useState<ComicWork | null>(null);
+  const [readerProfileReturnView, setReaderProfileReturnView] = useState<AppView>('catalog');
+  const [toastMsg, setToastMsg] = useState<string | null>(null);
+
+  const pendingFavoriteRef = useRef<ComicWork | null>(null);
+  const returnViewRef = useRef<AppView>('catalog');
+  const toastTimerRef = useRef<number | null>(null);
+
+  const showToast = (msg: string) => {
+    setToastMsg(msg);
+    if (toastTimerRef.current !== null) window.clearTimeout(toastTimerRef.current);
+    toastTimerRef.current = window.setTimeout(() => {
+      setToastMsg(null);
+      toastTimerRef.current = null;
+    }, 3400);
+  };
+
+  useEffect(() => {
+    return () => {
+      if (toastTimerRef.current !== null) window.clearTimeout(toastTimerRef.current);
+    };
+  }, []);
+
+  const completePendingFavorite = async (uid: string, currentFavIds: Set<string>) => {
+    const target = pendingFavoriteRef.current;
+    if (!target) return;
+    pendingFavoriteRef.current = null;
+    setPendingFavoriteComic(null);
+
+    const dest = returnViewRef.current;
+    if (!currentFavIds.has(target.comicId)) {
+      try {
+        await addFavoriteComic(uid, target);
+        setFavoriteIds((prev) => {
+          const next = new Set(prev);
+          next.add(target.comicId);
+          return next;
+        });
+        showToast(`«${target.title}» se añadió a tus favoritos`);
+      } catch {
+        showToast('No pudimos guardar el favorito. Inténtalo de nuevo.');
+      }
+    } else {
+      showToast(`«${target.title}» ya está en tus favoritos`);
+    }
+
+    if (dest === 'reader') {
+      setSelectedComic(target);
+      setView('reader');
+    } else {
+      setView(dest);
+    }
+    window.scrollTo({ top: 0, left: 0, behavior: 'auto' });
+  };
 
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, (firebaseUser) => {
@@ -51,7 +105,11 @@ function AppShell() {
           setReaderProfile(reader);
           if (reader) {
             const favs = await fetchFavoriteComics(firebaseUser.uid).catch(() => []);
-            setFavoriteIds(new Set(favs.map((f) => f.comicId)));
+            const nextIds = new Set(favs.map((f) => f.comicId));
+            setFavoriteIds(nextIds);
+            if (pendingFavoriteRef.current) {
+              await completePendingFavorite(firebaseUser.uid, nextIds);
+            }
           } else {
             setFavoriteIds(new Set());
           }
@@ -67,7 +125,7 @@ function AppShell() {
 
   const navigate = (next: AppView) => {
     setView(next);
-    window.scrollTo({ top: 0, behavior: 'auto' });
+    window.scrollTo({ top: 0, left: 0, behavior: 'auto' });
   };
 
   const handleStartPublishingFromPromo = () => {
@@ -99,6 +157,13 @@ function AppShell() {
 
   const handleToggleFavorite = async (comic: ComicWork) => {
     if (!user || !readerProfile) {
+      pendingFavoriteRef.current = comic;
+      returnViewRef.current = view;
+      setPendingFavoriteComic(comic);
+      setReaderProfileReturnView(view);
+      if (view !== 'reader') {
+        setSelectedComic(comic);
+      }
       navigate('reader-profile');
       return;
     }
@@ -124,9 +189,9 @@ function AppShell() {
   };
 
   return (
-    <div className="relative min-h-[100dvh] bg-[#090B14] text-[#F9F4E8]">
+    <div className="relative min-h-[100dvh] w-full overflow-x-clip bg-[#090B14] text-[#F9F4E8]">
       <AtmosphereParticles />
-      <div className="relative z-10">
+      <div className="relative z-10 w-full overflow-x-clip">
       {view === 'home' && (
         <HomeShowcaseSlide
           onReadCatalog={() => navigate('catalog')}
@@ -151,17 +216,30 @@ function AppShell() {
         <ReaderProfileView
           user={user}
           profile={readerProfile}
-          onBack={() => navigate('catalog')}
+          pendingFavoriteTitle={pendingFavoriteComic?.title ?? null}
+          backLabel={readerProfileReturnView === 'reader' ? 'Volver' : 'Catálogo'}
+          onBack={() => {
+            pendingFavoriteRef.current = null;
+            setPendingFavoriteComic(null);
+            navigate(readerProfileReturnView);
+          }}
           onProfileSaved={(profile) => {
             setReaderProfile(profile);
-            void fetchFavoriteComics(profile.readerId)
-              .then((favs) => setFavoriteIds(new Set(favs.map((f) => f.comicId))))
-              .catch(() => {});
+            void (async () => {
+              const favs = await fetchFavoriteComics(profile.readerId).catch(() => []);
+              const nextIds = new Set(favs.map((f) => f.comicId));
+              setFavoriteIds(nextIds);
+              if (pendingFavoriteRef.current) {
+                await completePendingFavorite(profile.readerId, nextIds);
+              }
+            })();
           }}
           onSignedOut={() => {
             setReaderProfile(null);
             setAuthorProfile(null);
             setFavoriteIds(new Set());
+            pendingFavoriteRef.current = null;
+            setPendingFavoriteComic(null);
             navigate('catalog');
           }}
           onFavoriteRemoved={(comicId) => {
@@ -233,6 +311,15 @@ function AppShell() {
           isFavorite={favoriteIds.has(selectedComic.comicId)}
           onToggleFavorite={(comic) => void handleToggleFavorite(comic)}
         />
+      )}
+      {toastMsg && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="fixed bottom-6 left-1/2 -translate-x-1/2 z-[60] max-w-[90vw] px-4 py-3 rounded-xl bg-[#111526]/95 border border-[#F4C96B]/40 text-xs sm:text-sm font-medium text-[#F9F4E8] shadow-2xl text-center backdrop-blur-md pointer-events-none"
+        >
+          {toastMsg}
+        </div>
       )}
       </div>
     </div>

@@ -90,7 +90,7 @@ interface FlipState {
 }
 
 const SWIPE_HINT_STORAGE_KEY = 'vb_reader_swipe_hint_seen_v1';
-const FLIP_DURATION_MS = 520;
+const FLIP_DURATION_MS = 620;
 
 export function ComicReaderView({
   comic,
@@ -700,13 +700,13 @@ export function ComicReaderView({
   const dragAngleDeg =
     !flip && isDragging && dragDeltaX !== 0
       ? dragDeltaX < 0
-        ? Math.max(-34, dragDeltaX * 0.22)
-        : Math.min(20, dragDeltaX * 0.14)
+        ? Math.max(-72, dragDeltaX * 0.45)
+        : Math.min(22, dragDeltaX * 0.14)
       : 0;
 
   return (
-    <div className="fixed inset-0 z-40 h-[100dvh] w-full bg-[#06070D] text-[#F9F4E8] overflow-hidden touch-pan-y">
-      {/* === 3D Paper Page-Turn Reading Stage === */}
+    <div className="fixed inset-0 z-40 h-[100dvh] w-full max-w-[100vw] bg-[#06070D] text-[#F9F4E8] overflow-hidden overflow-x-clip overscroll-none touch-pan-y">
+      {/* === Two-Sided 3D Paper Page-Turn Reading Stage === */}
       <div
         className="reader-stage relative w-full h-full cursor-pointer"
         onPointerDown={handlePointerDown}
@@ -716,7 +716,7 @@ export function ComicReaderView({
       >
         {/* Underlying page revealed beneath the turning sheet */}
         {underLeafPage && (
-          <div className="absolute inset-0 w-full h-full">
+          <div className="absolute inset-0 w-full h-full overflow-hidden">
             {renderPageContent(underLeafPage)}
             {/* Realistic cast shadow from the turning paper leaf */}
             {flip && (
@@ -730,19 +730,19 @@ export function ComicReaderView({
           </div>
         )}
 
-        {/* Active turning paper leaf */}
+        {/* Active two-sided turning paper sheet (Front = Page, Back = Crisp White Paper) */}
         {topLeafPage && (
           <div
             key={flip ? `flip-${flip.fromIndex}-${flip.toIndex}` : topLeafPage.key}
             style={
               !flip && dragAngleDeg !== 0
                 ? {
-                    transform: `rotateY(${dragAngleDeg}deg) translateZ(10px)`,
-                    boxShadow: '16px 0 36px rgba(0,0,0,0.55)',
+                    transform: `rotateY(${dragAngleDeg}deg)`,
+                    boxShadow: '18px 0 38px rgba(0,0,0,0.58)',
                   }
                 : undefined
             }
-            className={`paper-leaf absolute inset-0 w-full h-full ${
+            className={`paper-sheet absolute inset-0 w-full h-full ${
               isFlippingForward
                 ? 'paper-flip-forward'
                 : isFlippingBackward
@@ -750,20 +750,35 @@ export function ComicReaderView({
                   : ''
             }`}
           >
-            {renderPageContent(topLeafPage)}
+            {/* FRONT FACE: ComicArt panel / Cover / Story text */}
+            <div className="paper-sheet-face">
+              {renderPageContent(topLeafPage)}
 
-            {/* Left book-spine crease shadow */}
-            <div
-              aria-hidden="true"
-              className="pointer-events-none absolute inset-y-0 left-0 w-6 bg-gradient-to-r from-black/55 to-transparent"
-            />
-            {/* Right paper-edge sheen when dragging or turning */}
-            {(flip || dragAngleDeg !== 0) && (
+              {/* Left book-spine crease shadow */}
               <div
                 aria-hidden="true"
-                className="paper-curl-highlight pointer-events-none absolute inset-0"
+                className="pointer-events-none absolute inset-y-0 left-0 w-6 bg-gradient-to-r from-black/55 to-transparent"
               />
-            )}
+              {/* Right paper-edge sheen when dragging or turning */}
+              {(flip || dragAngleDeg !== 0) && (
+                <div
+                  aria-hidden="true"
+                  className="paper-curl-highlight pointer-events-none absolute inset-0"
+                />
+              )}
+            </div>
+
+            {/* BACK FACE: Realistic matte white paper reverse side visible as page flips past 90deg */}
+            <div className="paper-sheet-face paper-sheet-back" aria-hidden="true">
+              {/* Faint inner margin bleed-through lines to reinforce printed paper realism */}
+              <div className="absolute inset-8 sm:inset-12 border border-[#B8B09E]/25 rounded-sm pointer-events-none flex flex-col justify-between p-6 opacity-35">
+                <div className="h-[1px] w-1/3 bg-[#B8B09E]/40 self-center" />
+                <p className="font-display text-[11px] tracking-[0.25em] uppercase text-[#8A8170] text-center">
+                  VersoBorn
+                </p>
+                <div className="h-[1px] w-1/4 bg-[#B8B09E]/35 self-center" />
+              </div>
+            </div>
           </div>
         )}
       </div>
@@ -771,18 +786,18 @@ export function ComicReaderView({
       {/* === TikTok-style Right-to-Left Finger Swipe Hint === */}
       {showSwipeHint && !loadingInitial && <SwipeHintOverlay onDismiss={dismissSwipeHint} />}
 
-      {/* === Single-Tap Floating HUD Controls === */}
+      {/* === Single-Tap Floating HUD Controls (strictly contained, zero horizontal overflow) === */}
       <div
         data-reader-control="true"
-        className={`pointer-events-none fixed inset-0 z-30 flex flex-col justify-between transition-opacity duration-200 ${
+        className={`pointer-events-none fixed inset-0 z-30 w-full max-w-[100vw] overflow-hidden flex flex-col justify-between transition-opacity duration-200 ${
           showHud ? 'opacity-100' : 'opacity-0'
         }`}
         aria-hidden={!showHud}
       >
         {/* Top bar: Atrás · Title/Page · Inicio */}
         <header
-          className={`pt-safe px-3 sm:px-5 pb-4 bg-gradient-to-b from-black/88 via-black/55 to-transparent flex items-center justify-between gap-2 transition-transform duration-200 ${
-            showHud ? 'pointer-events-auto translate-y-0' : '-translate-y-4'
+          className={`pt-safe px-3 sm:px-5 pb-4 bg-gradient-to-b from-black/88 via-black/55 to-transparent flex items-center justify-between gap-2 min-w-0 ${
+            showHud ? 'pointer-events-auto' : 'pointer-events-none'
           }`}
         >
           <div className="flex items-center gap-1.5 shrink-0">
@@ -790,23 +805,23 @@ export function ComicReaderView({
               type="button"
               onClick={onBack}
               aria-label="Volver al catálogo"
-              className="min-h-[42px] px-2.5 rounded-xl bg-black/50 backdrop-blur-md text-xs sm:text-sm font-medium text-[#F9F4E8] hover:bg-black/75 inline-flex items-center gap-1.5 cursor-pointer"
+              className="min-h-[42px] px-2.5 rounded-xl bg-black/55 backdrop-blur-md text-xs sm:text-sm font-medium text-[#F9F4E8] hover:bg-black/80 inline-flex items-center gap-1.5 cursor-pointer"
             >
-              <ArrowLeft className="w-4 h-4" />
+              <ArrowLeft className="w-4 h-4 shrink-0" />
               <span className="hidden sm:inline">Atrás</span>
             </button>
             <button
               type="button"
               onClick={onGoHome}
               aria-label="Volver al inicio"
-              className="min-h-[42px] px-2.5 rounded-xl bg-black/50 backdrop-blur-md text-xs sm:text-sm font-medium text-[#F9F4E8] hover:bg-black/75 inline-flex items-center gap-1.5 cursor-pointer"
+              className="min-h-[42px] px-2.5 rounded-xl bg-black/55 backdrop-blur-md text-xs sm:text-sm font-medium text-[#F9F4E8] hover:bg-black/80 inline-flex items-center gap-1.5 cursor-pointer"
             >
-              <Home className="w-4 h-4" />
+              <Home className="w-4 h-4 shrink-0" />
               <span>Inicio</span>
             </button>
           </div>
 
-          <div className="min-w-0 text-center">
+          <div className="min-w-0 flex-1 text-center px-1">
             <p className="font-display text-xs sm:text-sm font-bold text-[#F9F4E8] truncate">
               {comic.title}
             </p>
@@ -815,13 +830,13 @@ export function ComicReaderView({
             </p>
           </div>
 
-          <div className="w-[72px] sm:w-[116px] shrink-0" aria-hidden="true" />
+          <div className="w-10 sm:w-20 shrink-0" aria-hidden="true" />
         </header>
 
-        {/* Right-side vertical TikTok-style Action Rail */}
+        {/* Right-side vertical TikTok-style Action Rail (contained via opacity/scale, no translateX overflow) */}
         <aside
-          className={`self-end mr-3 sm:mr-5 my-auto flex flex-col items-center gap-4 transition-transform duration-200 ${
-            showHud ? 'pointer-events-auto translate-x-0' : 'translate-x-6'
+          className={`self-end mr-2.5 sm:mr-5 my-auto flex flex-col items-center gap-3.5 transition-transform duration-200 ${
+            showHud ? 'pointer-events-auto scale-100' : 'pointer-events-none scale-95'
           }`}
         >
           <button
@@ -831,15 +846,15 @@ export function ComicReaderView({
             className="flex flex-col items-center gap-1 cursor-pointer group"
           >
             <span
-              className={`w-12 h-12 rounded-full backdrop-blur-md flex items-center justify-center transition-colors shadow-lg ${
+              className={`w-11 h-11 sm:w-12 sm:h-12 rounded-full backdrop-blur-md flex items-center justify-center transition-colors shadow-lg ${
                 isFavorite
                   ? 'bg-[#DC323C] text-white'
-                  : 'bg-black/55 text-[#F9F4E8] group-hover:bg-black/80'
+                  : 'bg-black/60 text-[#F9F4E8] group-hover:bg-black/85'
               }`}
             >
               <Heart className={`w-5 h-5 ${isFavorite ? 'fill-current' : ''}`} />
             </span>
-            <span className="text-[11px] font-medium text-[#F9F4E8] drop-shadow">
+            <span className="text-[10px] sm:text-[11px] font-medium text-[#F9F4E8] drop-shadow">
               {isFavorite ? 'Favorito' : 'Guardar'}
             </span>
           </button>
@@ -851,10 +866,12 @@ export function ComicReaderView({
               rel="noopener noreferrer"
               className="flex flex-col items-center gap-1 group"
             >
-              <span className="w-12 h-12 rounded-full bg-black/55 backdrop-blur-md text-[#F4C96B] group-hover:bg-black/80 flex items-center justify-center shadow-lg">
+              <span className="w-11 h-11 sm:w-12 sm:h-12 rounded-full bg-black/60 backdrop-blur-md text-[#F4C96B] group-hover:bg-black/85 flex items-center justify-center shadow-lg">
                 <UserPlus className="w-5 h-5" />
               </span>
-              <span className="text-[11px] font-medium text-[#F9F4E8] drop-shadow">Seguir</span>
+              <span className="text-[10px] sm:text-[11px] font-medium text-[#F9F4E8] drop-shadow">
+                Seguir
+              </span>
             </a>
           ) : (
             <button
@@ -862,10 +879,12 @@ export function ComicReaderView({
               onClick={() => setShowChaptersSheet(true)}
               className="flex flex-col items-center gap-1 cursor-pointer group"
             >
-              <span className="w-12 h-12 rounded-full bg-black/55 backdrop-blur-md text-[#F4C96B] group-hover:bg-black/80 flex items-center justify-center shadow-lg">
+              <span className="w-11 h-11 sm:w-12 sm:h-12 rounded-full bg-black/60 backdrop-blur-md text-[#F4C96B] group-hover:bg-black/85 flex items-center justify-center shadow-lg">
                 <UserPlus className="w-5 h-5" />
               </span>
-              <span className="text-[11px] font-medium text-[#F9F4E8] drop-shadow">Autor</span>
+              <span className="text-[10px] sm:text-[11px] font-medium text-[#F9F4E8] drop-shadow">
+                Autor
+              </span>
             </button>
           )}
 
@@ -874,10 +893,12 @@ export function ComicReaderView({
             onClick={() => setShowShareSheet((prev) => !prev)}
             className="flex flex-col items-center gap-1 cursor-pointer group"
           >
-            <span className="w-12 h-12 rounded-full bg-black/55 backdrop-blur-md text-[#F9F4E8] group-hover:bg-black/80 flex items-center justify-center shadow-lg">
+            <span className="w-11 h-11 sm:w-12 sm:h-12 rounded-full bg-black/60 backdrop-blur-md text-[#F9F4E8] group-hover:bg-black/85 flex items-center justify-center shadow-lg">
               <Share2 className="w-5 h-5" />
             </span>
-            <span className="text-[11px] font-medium text-[#F9F4E8] drop-shadow">Compartir</span>
+            <span className="text-[10px] sm:text-[11px] font-medium text-[#F9F4E8] drop-shadow">
+              Compartir
+            </span>
           </button>
 
           <button
@@ -885,17 +906,19 @@ export function ComicReaderView({
             onClick={() => setShowChaptersSheet(true)}
             className="flex flex-col items-center gap-1 cursor-pointer group"
           >
-            <span className="w-12 h-12 rounded-full bg-black/55 backdrop-blur-md text-[#F9F4E8] group-hover:bg-black/80 flex items-center justify-center shadow-lg">
+            <span className="w-11 h-11 sm:w-12 sm:h-12 rounded-full bg-black/60 backdrop-blur-md text-[#F9F4E8] group-hover:bg-black/85 flex items-center justify-center shadow-lg">
               <List className="w-5 h-5" />
             </span>
-            <span className="text-[11px] font-medium text-[#F9F4E8] drop-shadow">Capítulos</span>
+            <span className="text-[10px] sm:text-[11px] font-medium text-[#F9F4E8] drop-shadow">
+              Capítulos
+            </span>
           </button>
         </aside>
 
         {/* Bottom scrubber + author info */}
         <footer
-          className={`pb-safe px-4 sm:px-6 pt-8 bg-gradient-to-t from-black/90 via-black/60 to-transparent flex flex-col gap-3 transition-transform duration-200 ${
-            showHud ? 'pointer-events-auto translate-y-0' : 'translate-y-6'
+          className={`pb-safe px-3.5 sm:px-6 pt-8 bg-gradient-to-t from-black/92 via-black/62 to-transparent flex flex-col gap-3 min-w-0 ${
+            showHud ? 'pointer-events-auto' : 'pointer-events-none'
           }`}
         >
           <div className="flex items-end justify-between gap-3">

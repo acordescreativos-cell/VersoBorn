@@ -24,6 +24,8 @@ import { SocialShareBar } from './SocialShareBar';
 interface ReaderProfileViewProps {
   user: User | null;
   profile: ReaderProfile | null;
+  pendingFavoriteTitle?: string | null;
+  backLabel?: string;
   onBack: () => void;
   onProfileSaved: (profile: ReaderProfile) => void;
   onSignedOut: () => void;
@@ -42,6 +44,8 @@ function suggestHandle(user: User): string {
 export function ReaderProfileView({
   user,
   profile,
+  pendingFavoriteTitle,
+  backLabel = 'Catálogo',
   onBack,
   onProfileSaved,
   onSignedOut,
@@ -225,7 +229,7 @@ export function ReaderProfileView({
             className="min-h-[44px] -ml-2 px-2 flex items-center gap-1.5 text-sm font-medium text-[#F9F4E8] hover:text-white transition-colors cursor-pointer whitespace-nowrap shrink-0"
           >
             <ArrowLeft className="w-5 h-5" />
-            <span>Catálogo</span>
+            <span>{backLabel}</span>
           </button>
 
           <h1 className="font-display text-base font-bold truncate">
@@ -257,8 +261,9 @@ export function ReaderProfileView({
               Únete como lector
             </h2>
             <p className="text-sm text-[#B0B7CF] max-w-sm leading-relaxed mb-8">
-              Crea tu perfil para subir tu propio avatar, armar tu lista de cómics favoritos y
-              compartirla por WhatsApp, Instagram o Facebook.
+              {pendingFavoriteTitle
+                ? `Inicia sesión para añadir «${pendingFavoriteTitle}» a tus favoritos. Al terminar volverás automáticamente a la obra.`
+                : 'Crea tu perfil para subir tu propio avatar, armar tu lista de cómics favoritos y compartirla por WhatsApp, Instagram o Facebook.'}
             </p>
 
             <button
@@ -394,7 +399,7 @@ export function ReaderProfileView({
                     value={displayName}
                     onChange={(e) => setDisplayName(e.target.value)}
                     placeholder="Tu nombre"
-                    className="w-full min-h-[48px] px-4 rounded-xl bg-[#090B14] border border-[#F4C96B]/20 text-sm text-[#F9F4E8] placeholder:text-[#7C84A0] focus:outline-none focus:border-[#DC323C]"
+                    className="w-full min-h-[48px] px-4 rounded-xl bg-[#090B14] border border-[#F4C96B]/20 text-base sm:text-sm text-[#F9F4E8] placeholder:text-[#7C84A0] focus:outline-none focus:border-[#DC323C]"
                   />
                 </div>
 
@@ -418,7 +423,7 @@ export function ReaderProfileView({
                       value={handle}
                       onChange={(e) => setHandle(e.target.value.replace(/[^a-zA-Z0-9_-]/g, ''))}
                       placeholder="lector_comic"
-                      className="w-full min-h-[48px] pl-8 pr-4 rounded-xl bg-[#090B14] border border-[#F4C96B]/20 text-sm text-[#F9F4E8] placeholder:text-[#7C84A0] focus:outline-none focus:border-[#DC323C]"
+                      className="w-full min-h-[48px] pl-8 pr-4 rounded-xl bg-[#090B14] border border-[#F4C96B]/20 text-base sm:text-sm text-[#F9F4E8] placeholder:text-[#7C84A0] focus:outline-none focus:border-[#DC323C]"
                     />
                   </div>
                 </div>
@@ -439,7 +444,7 @@ export function ReaderProfileView({
                     value={bio}
                     onChange={(e) => setBio(e.target.value)}
                     placeholder="Qué géneros de cómic disfrutas leer..."
-                    className="w-full p-4 rounded-xl bg-[#090B14] border border-[#F4C96B]/20 text-sm text-[#F9F4E8] placeholder:text-[#7C84A0] focus:outline-none focus:border-[#DC323C] resize-none"
+                    className="w-full p-4 rounded-xl bg-[#090B14] border border-[#F4C96B]/20 text-base sm:text-sm text-[#F9F4E8] placeholder:text-[#7C84A0] focus:outline-none focus:border-[#DC323C] resize-none"
                   />
                 </div>
 
