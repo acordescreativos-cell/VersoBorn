@@ -1,0 +1,6 @@
+{
+  "name": "VersoBorn — Cómics Digitales",
+  "description": "Plataforma móvil de cómics digitales independientes donde nacen nuevos universos visuales.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

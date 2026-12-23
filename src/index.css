@@ -1,0 +1,139 @@
+@import "tailwindcss";
+
+@theme {
+  --font-display: "Cinzel", Georgia, ui-serif, serif;
+  --font-sans: "DM Sans", ui-sans-serif, system-ui, sans-serif;
+  --color-twilight: #090b14;
+  --color-dusk: #111526;
+  --color-dusk-elevated: #191f36;
+  --color-candle: #f9f4e8;
+  --color-mist: #b0b7cf;
+  --color-starlight: #f4c96b;
+  --color-starlight-soft: #ffe5a6;
+  --color-ember: #dc323c;
+  --color-ember-hover: #ee444f;
+}
+
+@layer base {
+  html,
+  body {
+    font-family: var(--font-sans);
+    background-color: #090b14;
+    color: #f9f4e8;
+    overscroll-behavior-y: none;
+  }
+
+  h1,
+  h2,
+  h3,
+  .font-display {
+    font-family: var(--font-display);
+  }
+}
+
+.pb-safe {
+  padding-bottom: max(1rem, env(safe-area-inset-bottom));
+}
+
+.pt-safe {
+  padding-top: max(0.75rem, env(safe-area-inset-top));
+}
+
+/* VersoBorn theme accent surfaces */
+.vb-headline-glow {
+  text-shadow:
+    0 2px 24px rgba(244, 201, 107, 0.22),
+    0 0 18px rgba(220, 50, 60, 0.3);
+}
+
+.vb-cta-primary {
+  background: linear-gradient(135deg, #dc323c 0%, #b91f2a 100%);
+  box-shadow:
+    0 8px 28px rgba(220, 50, 60, 0.34),
+    inset 0 1px 0 rgba(255, 229, 166, 0.28);
+}
+
+.vb-cta-primary:hover {
+  background: linear-gradient(135deg, #ee444f 0%, #cc2632 100%);
+}
+
+.vb-cta-starlight {
+  background: rgba(17, 21, 38, 0.68);
+  border: 1px solid rgba(244, 201, 107, 0.45);
+  box-shadow: 0 6px 22px rgba(9, 11, 20, 0.55);
+}
+
+.vb-cta-starlight:hover {
+  background: rgba(25, 31, 54, 0.85);
+  border-color: rgba(244, 201, 107, 0.72);
+}
+
+@keyframes slideProgress {
+  from {
+    transform: scaleX(0);
+  }
+  to {
+    transform: scaleX(1);
+  }
+}
+
+.animate-slide-progress {
+  transform-origin: left center;
+  animation: slideProgress 6s linear forwards;
+}
+
+@keyframes vbFloat {
+  0% {
+    transform: translate3d(0, 0, 0) scale(0.9);
+    opacity: 0;
+  }
+  20% {
+    opacity: 0.65;
+  }
+  80% {
+    opacity: 0.45;
+  }
+  100% {
+    transform: translate3d(14px, -110px, 0) scale(1.1);
+    opacity: 0;
+  }
+}
+
+.vb-mote {
+  position: absolute;
+  width: 3px;
+  height: 3px;
+  border-radius: 9999px;
+  animation: vbFloat 11s ease-in-out infinite;
+  will-change: transform, opacity;
+}
+
+.vb-mote-gold {
+  background-color: #ffe5a6;
+  box-shadow: 0 0 8px rgba(244, 201, 107, 0.85);
+}
+
+.vb-mote-ember {
+  background-color: #ff6b73;
+  box-shadow: 0 0 8px rgba(220, 50, 60, 0.8);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-slide-progress {
+    animation: none;
+    transform: scaleX(1);
+  }
+  .vb-mote {
+    animation: none;
+    opacity: 0.25;
+  }
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}

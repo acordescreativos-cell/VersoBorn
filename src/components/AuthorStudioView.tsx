@@ -1,0 +1,813 @@
+import { useEffect, useRef, useState } from 'react';
+import { signOut } from 'firebase/auth';
+import {
+  ArrowLeft,
+  BookOpen,
+  Edit3,
+  Layers,
+  LogOut,
+  Plus,
+  Rocket,
+  Trash2,
+  Upload,
+  UserCog,
+} from 'lucide-react';
+import { auth } from '../firebase';
+import {
+  addComicEpisode,
+  fetchAuthorComics,
+  fetchComicEpisodes,
+  removeComic,
+  removeComicEpisode,
+  saveComic,
+} from '../services/comicService';
+import { compressCover9x16File } from '../utils/imageUtils';
+import {
+  COMIC_GENRES,
+  LIMITS,
+  type AuthorProfile,
+  type ComicEpisode,
+  type ComicGenre,
+  type ComicStatus,
+  type ComicWork,
+} from '../types';
+import { CoverArtwork } from './CoverArtwork';
+import { PayPalBoostModal } from './PayPalBoostModal';
+import { PayPalDonateButton } from './PayPalDonateButton';
+
+interface AuthorStudioViewProps {
+  author: AuthorProfile;
+  onBack: () => void;
+  onEditProfile: () => void;
+  onOpenCatalog: () => void;
+  onSignedOut: () => void;
+  onPreviewComic: (comic: ComicWork) => void;
+}
+
+export function AuthorStudioView({
+  author,
+  onBack,
+  onEditProfile,
+  onOpenCatalog,
+  onSignedOut,
+  onPreviewComic,
+}: AuthorStudioViewProps) {
+  const [comics, setComics] = useState<ComicWork[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  // Comic form state
+  const [showComicForm, setShowComicForm] = useState(false);
+  const [editingComic, setEditingComic] = useState<ComicWork | null>(null);
+  const [title, setTitle] = useState('');
+  const [synopsis, setSynopsis] = useState('');
+  const [genre, setGenre] = useState<ComicGenre>('Fantasía');
+  const [coverUrl, setCoverUrl] = useState('');
+  const [coverNotice, setCoverNotice] = useState<string | null>(null);
+  const [uploadingCover, setUploadingCover] = useState(false);
+  const [status, setStatus] = useState<ComicStatus>('published');
+  const [savingComic, setSavingComic] = useState(false);
+  const coverInputRef = useRef<HTMLInputElement | null>(null);
+
+  // Boost modal state (exact PayPal subscription form)
+  const [boostTargetComic, setBoostTargetComic] = useState<ComicWork | null>(null);
+
+  // Episodes drawer state
+  const [activeComicForEpisodes, setActiveComicForEpisodes] = useState<ComicWork | null>(null);
+  const [episodes, setEpisodes] = useState<ComicEpisode[]>([]);
+  const [loadingEpisodes, setLoadingEpisodes] = useState(false);
+  const [epNumber, setEpNumber] = useState(1);
+  const [epTitle, setEpTitle] = useState('');
+  const [epNotes, setEpNotes] = useState('');
+  const [epUrlsText, setEpUrlsText] = useState('');
+  const [savingEp, setSavingEp] = useState(false);
+
+  // Inline delete confirmation
+  const [confirmDeleteComicId, setConfirmDeleteComicId] = useState<string | null>(null);
+
+  const loadMyComics = async () => {
+    setLoading(true);
+    setErrorMsg(null);
+    try {
+      const data = await fetchAuthorComics(author.authorId);
+      setComics(data);
+    } catch {
+      setErrorMsg('No pudimos cargar tus obras. Intenta recargar.');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    void loadMyComics();
+  }, [author.authorId]);
+
+  const openNewComicForm = () => {
+    setEditingComic(null);
+    setTitle('');
+    setSynopsis('');
+    setGenre('Fantasía');
+    setCoverUrl('');
+    setCoverNotice(null);
+    setStatus('published');
+    setErrorMsg(null);
+    setShowComicForm(true);
+    setActiveComicForEpisodes(null);
+  };
+
+  const openEditComicForm = (comic: ComicWork) => {
+    setEditingComic(comic);
+    setTitle(comic.title);
+    setSynopsis(comic.synopsis);
+    setGenre(comic.genre);
+    setCoverUrl(comic.coverUrl);
+    setCoverNotice(null);
+    setStatus(comic.status);
+    setErrorMsg(null);
+    setShowComicForm(true);
+    setActiveComicForEpisodes(null);
+  };
+
+  const handleCoverUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setErrorMsg(null);
+    setCoverNotice(null);
+    setUploadingCover(true);
+    try {
+      const result = await compressCover9x16File(file);
+      setCoverUrl(result.dataUrl);
+      if (result.isNearNineBySixteen) {
+        setCoverNotice(
+          `Portada ajustada a formato celular 9:16 (original ${result.originalWidth}×${result.originalHeight} px).`,
+        );
+      } else {
+        setCoverNotice(
+          `Tu imagen (${result.originalWidth}×${result.originalHeight} px) fue encuadrada al centro en 9:16 para celulares.`,
+        );
+      }
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'No pudimos procesar la portada.');
+    } finally {
+      setUploadingCover(false);
+      if (coverInputRef.current) coverInputRef.current.value = '';
+    }
+  };
+
+  const handleSaveComic = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setErrorMsg(null);
+    setSavingComic(true);
+    try {
+      await saveComic({
+        comicId: editingComic?.comicId,
+        author,
+        title,
+        synopsis,
+        genre,
+        status,
+        coverUrl,
+      });
+      setShowComicForm(false);
+      await loadMyComics();
+    } catch (err) {
+      setErrorMsg(
+        err instanceof Error && !err.message.startsWith('{')
+          ? err.message
+          : 'No pudimos guardar la obra. Verifica los campos.',
+      );
+    } finally {
+      setSavingComic(false);
+    }
+  };
+
+  const handleDeleteComic = async (comicId: string) => {
+    setErrorMsg(null);
+    try {
+      await removeComic(comicId);
+      setConfirmDeleteComicId(null);
+      await loadMyComics();
+    } catch {
+      setErrorMsg('No pudimos eliminar la obra.');
+    }
+  };
+
+  const openEpisodesPanel = async (comic: ComicWork) => {
+    setActiveComicForEpisodes(comic);
+    setShowComicForm(false);
+    setLoadingEpisodes(true);
+    setErrorMsg(null);
+    try {
+      const list = await fetchComicEpisodes(comic.comicId);
+      setEpisodes(list);
+      const maxNum = list.reduce((acc, ep) => Math.max(acc, ep.number), 0);
+      setEpNumber(maxNum + 1);
+      setEpTitle('');
+      setEpNotes('');
+      setEpUrlsText('');
+    } catch {
+      setErrorMsg('No pudimos cargar los capítulos.');
+    } finally {
+      setLoadingEpisodes(false);
+    }
+  };
+
+  const handleAddEpisode = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!activeComicForEpisodes) return;
+    setErrorMsg(null);
+    setSavingEp(true);
+    try {
+      const urls = epUrlsText
+        .split('\n')
+        .map((line) => line.trim())
+        .filter(Boolean);
+      const created = await addComicEpisode({
+        comicId: activeComicForEpisodes.comicId,
+        authorId: author.authorId,
+        number: epNumber,
+        title: epTitle,
+        notes: epNotes,
+        pageUrls: urls,
+        currentEpisodeCount: episodes.length,
+      });
+      const updated = [...episodes, created].sort((a, b) => a.number - b.number);
+      setEpisodes(updated);
+      setEpNumber(created.number + 1);
+      setEpTitle('');
+      setEpNotes('');
+      setEpUrlsText('');
+      setComics((prev) =>
+        prev.map((c) =>
+          c.comicId === activeComicForEpisodes.comicId
+            ? { ...c, episodeCount: updated.length }
+            : c,
+        ),
+      );
+      setActiveComicForEpisodes((prev) =>
+        prev ? { ...prev, episodeCount: updated.length } : null,
+      );
+    } catch (err) {
+      setErrorMsg(
+        err instanceof Error && !err.message.startsWith('{')
+          ? err.message
+          : 'No pudimos guardar el capítulo. Revisa el título y las URLs (https://).',
+      );
+    } finally {
+      setSavingEp(false);
+    }
+  };
+
+  const handleDeleteEpisode = async (epId: string) => {
+    if (!activeComicForEpisodes) return;
+    setErrorMsg(null);
+    try {
+      await removeComicEpisode(activeComicForEpisodes.comicId, epId, episodes.length);
+      const next = episodes.filter((ep) => ep.episodeId !== epId);
+      setEpisodes(next);
+      setComics((prev) =>
+        prev.map((c) =>
+          c.comicId === activeComicForEpisodes.comicId
+            ? { ...c, episodeCount: next.length }
+            : c,
+        ),
+      );
+      setActiveComicForEpisodes((prev) => (prev ? { ...prev, episodeCount: next.length } : null));
+    } catch {
+      setErrorMsg('No pudimos eliminar el capítulo.');
+    }
+  };
+
+  const handleLogout = async () => {
+    await signOut(auth);
+    onSignedOut();
+  };
+
+  return (
+    <div className="min-h-[100dvh] bg-[#090B14] text-[#F9F4E8] flex flex-col">
+      <header className="sticky top-0 z-30 bg-[#090B14]/88 backdrop-blur-md border-b border-[#F4C96B]/18">
+        <div className="max-w-4xl mx-auto px-4 sm:px-6 h-14 flex items-center justify-between gap-3">
+          <button
+            type="button"
+            onClick={onBack}
+            className="min-h-[44px] -ml-2 px-2 flex items-center gap-1.5 text-sm font-medium text-[#F9F4E8] hover:text-white transition-colors cursor-pointer whitespace-nowrap shrink-0"
+          >
+            <ArrowLeft className="w-5 h-5" />
+            <span>Inicio</span>
+          </button>
+
+          <h1 className="font-display text-base font-bold truncate">Perfil de autor</h1>
+
+          <div className="flex items-center gap-1 shrink-0">
+            <button
+              type="button"
+              onClick={onEditProfile}
+              aria-label="Editar perfil de autor"
+              className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-lg text-[#D4DAEE] hover:text-white hover:bg-[#191F36] transition-colors cursor-pointer"
+            >
+              <UserCog className="w-4 h-4" />
+            </button>
+            <button
+              type="button"
+              onClick={() => void handleLogout()}
+              aria-label="Cerrar sesión"
+              className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-lg text-[#D4DAEE] hover:text-[#FF7B85] hover:bg-[#191F36] transition-colors cursor-pointer"
+            >
+              <LogOut className="w-4 h-4" />
+            </button>
+          </div>
+        </div>
+      </header>
+
+      <main className="flex-1 max-w-4xl w-full mx-auto px-4 sm:px-6 py-6 pb-safe flex flex-col gap-6">
+        {/* Author header */}
+        <section className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-5 border-b border-[#F4C96B]/18">
+          <div className="min-w-0">
+            <p className="text-xs text-[#B0B7CF]">@{author.handle} · Autor</p>
+            <h2 className="font-display text-2xl sm:text-3xl font-extrabold tracking-tight truncate">
+              {author.displayName}
+            </h2>
+            {author.bio && (
+              <p className="text-sm text-[#C9CFE6] mt-1 line-clamp-2 max-w-lg">{author.bio}</p>
+            )}
+          </div>
+          <div className="flex items-center gap-2.5 shrink-0">
+            <button
+              type="button"
+              onClick={onOpenCatalog}
+              className="min-h-[44px] px-4 rounded-xl bg-[#111526] hover:bg-[#191F36] text-sm font-medium text-[#F9F4E8] inline-flex items-center gap-2 transition-colors cursor-pointer whitespace-nowrap"
+            >
+              <BookOpen className="w-4 h-4" />
+              <span>Catálogo</span>
+            </button>
+            <button
+              type="button"
+              onClick={openNewComicForm}
+              className="min-h-[44px] px-4 rounded-xl bg-[#DC323C] hover:bg-[#EE444F] text-sm font-bold text-white inline-flex items-center gap-2 transition-colors cursor-pointer whitespace-nowrap"
+            >
+              <Plus className="w-4 h-4" />
+              <span>Nueva obra</span>
+            </button>
+          </div>
+        </section>
+
+        {errorMsg && (
+          <p
+            role="alert"
+            className="p-3.5 rounded-xl bg-[#DC323C]/12 border border-[#DC323C]/40 text-sm text-[#FFB3B9]"
+          >
+            {errorMsg}
+          </p>
+        )}
+
+        {/* Create / Edit Comic Form (9:16 mobile size enforced) */}
+        {showComicForm && (
+          <section className="rounded-2xl bg-[#111526] p-5 sm:p-6 border border-[#F4C96B]/18">
+            <div className="flex items-center justify-between gap-4 mb-5">
+              <div>
+                <h3 className="font-display text-xl font-bold">
+                  {editingComic ? 'Editar obra' : 'Subir nueva obra'}
+                </h3>
+                <p className="text-xs text-[#B0B7CF]">Formato obligatorio para celular: 9:16</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowComicForm(false)}
+                className="min-h-[40px] px-3 text-xs font-medium text-[#B0B7CF] hover:text-white cursor-pointer"
+              >
+                Cancelar
+              </button>
+            </div>
+
+            <form
+              onSubmit={(e) => void handleSaveComic(e)}
+              className="flex flex-col gap-4"
+              noValidate
+            >
+              <div className="flex flex-col sm:flex-row gap-5">
+                {/* 9:16 cover upload + live preview */}
+                <div className="flex flex-col items-center sm:items-start gap-2.5 shrink-0">
+                  <div className="w-36 aspect-[9/16] rounded-xl overflow-hidden bg-[#090B14] border border-dashed border-white/25 flex items-center justify-center relative">
+                    <CoverArtwork
+                      src={coverUrl}
+                      alt="Vista previa 9:16"
+                      title={title || 'Portada 9:16'}
+                      author={author.displayName}
+                      genre={genre}
+                    />
+                  </div>
+                  <input
+                    ref={coverInputRef}
+                    type="file"
+                    accept="image/jpeg,image/png,image/webp"
+                    onChange={(e) => void handleCoverUpload(e)}
+                    className="hidden"
+                    id="comic-cover-file"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => coverInputRef.current?.click()}
+                    disabled={uploadingCover}
+                    className="w-36 min-h-[42px] px-3 rounded-xl bg-[#191F36] hover:bg-[#222A46] text-xs font-semibold text-[#F9F4E8] inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+                  >
+                    <Upload className="w-3.5 h-3.5 shrink-0" />
+                    <span>{uploadingCover ? 'Ajustando...' : 'Subir 9:16'}</span>
+                  </button>
+                </div>
+
+                <div className="flex-1 flex flex-col gap-4 min-w-0">
+                  <div className="flex flex-col gap-1.5">
+                    <label htmlFor="comic-title" className="text-sm font-medium">
+                      Título de la obra *
+                    </label>
+                    <input
+                      id="comic-title"
+                      type="text"
+                      required
+                      minLength={LIMITS.titleMin}
+                      maxLength={LIMITS.titleMax}
+                      value={title}
+                      onChange={(e) => setTitle(e.target.value)}
+                      placeholder="Ej. Crónicas del Eclipse"
+                      className="w-full min-h-[48px] px-4 rounded-xl bg-[#090B14] border border-[#F4C96B]/20 text-sm text-[#F9F4E8] placeholder:text-[#7C84A0] focus:outline-none focus:border-[#DC323C]"
+                    />
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    <div className="flex flex-col gap-1.5">
+                      <label htmlFor="comic-genre" className="text-sm font-medium">
+                        Género *
+                      </label>
+                      <select
+                        id="comic-genre"
+                        value={genre}
+                        onChange={(e) => setGenre(e.target.value as ComicGenre)}
+                        className="w-full min-h-[48px] px-4 rounded-xl bg-[#090B14] border border-[#F4C96B]/20 text-sm text-[#F9F4E8] focus:outline-none focus:border-[#DC323C]"
+                      >
+                        {COMIC_GENRES.map((g) => (
+                          <option key={g} value={g}>
+                            {g}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    <div className="flex flex-col gap-1.5">
+                      <label htmlFor="comic-status" className="text-sm font-medium">
+                        Visibilidad *
+                      </label>
+                      <select
+                        id="comic-status"
+                        value={status}
+                        onChange={(e) => setStatus(e.target.value as ComicStatus)}
+                        className="w-full min-h-[48px] px-4 rounded-xl bg-[#090B14] border border-[#F4C96B]/20 text-sm text-[#F9F4E8] focus:outline-none focus:border-[#DC323C]"
+                      >
+                        <option value="published">Publicado en el catálogo</option>
+                        <option value="draft">Guardar como borrador</option>
+                      </select>
+                    </div>
+                  </div>
+
+                  <div className="flex flex-col gap-1.5">
+                    <label htmlFor="comic-cover" className="text-xs font-medium text-[#D4DAEE]">
+                      O pega una URL de portada 9:16 (https:// · 1080 × 1920 px recomendado)
+                    </label>
+                    <input
+                      id="comic-cover"
+                      type="url"
+                      value={coverUrl.startsWith('data:') ? '' : coverUrl}
+                      onChange={(e) => {
+                        setCoverNotice(null);
+                        setCoverUrl(e.target.value);
+                      }}
+                      placeholder="https://ejemplo.com/mi-portada-9x16.jpg"
+                      className="w-full min-h-[44px] px-4 rounded-xl bg-[#090B14] border border-[#F4C96B]/20 text-xs text-[#F9F4E8] placeholder:text-[#7C84A0] focus:outline-none focus:border-[#DC323C]"
+                    />
+                    {coverNotice && (
+                      <p className="text-xs text-[#D4DAEE] leading-snug">{coverNotice}</p>
+                    )}
+                  </div>
+                </div>
+              </div>
+
+              <div className="flex flex-col gap-1.5">
+                <div className="flex items-center justify-between">
+                  <label htmlFor="comic-synopsis" className="text-sm font-medium">
+                    Sinopsis *
+                  </label>
+                  <span className="text-xs text-[#8C94B0] tabular-nums">
+                    {synopsis.length}/{LIMITS.synopsisMax}
+                  </span>
+                </div>
+                <textarea
+                  id="comic-synopsis"
+                  required
+                  rows={4}
+                  minLength={LIMITS.synopsisMin}
+                  maxLength={LIMITS.synopsisMax}
+                  value={synopsis}
+                  onChange={(e) => setSynopsis(e.target.value)}
+                  placeholder="Resume la premisa de tu historia para atrapar a tus lectores..."
+                  className="w-full p-4 rounded-xl bg-[#090B14] border border-[#F4C96B]/20 text-sm text-[#F9F4E8] placeholder:text-[#7C84A0] focus:outline-none focus:border-[#DC323C] resize-none"
+                />
+              </div>
+
+              <div className="flex items-center justify-end gap-2.5 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setShowComicForm(false)}
+                  className="min-h-[48px] px-5 rounded-xl bg-[#191F36] text-sm font-medium text-[#F9F4E8] hover:bg-[#222A46] transition-colors cursor-pointer"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="submit"
+                  disabled={savingComic}
+                  className="min-h-[48px] px-6 rounded-xl bg-[#DC323C] hover:bg-[#EE444F] disabled:opacity-60 text-sm font-bold text-white transition-colors cursor-pointer"
+                >
+                  {savingComic
+                    ? 'Guardando...'
+                    : editingComic
+                      ? 'Guardar cambios'
+                      : status === 'published'
+                        ? 'Publicar obra'
+                        : 'Guardar borrador'}
+                </button>
+              </div>
+            </form>
+          </section>
+        )}
+
+        {/* Episodes Manager */}
+        {activeComicForEpisodes && (
+          <section className="rounded-2xl bg-[#111526] p-5 sm:p-6 border border-[#F4C96B]/18 flex flex-col gap-5">
+            <div className="flex items-center justify-between gap-4">
+              <div className="min-w-0">
+                <p className="text-xs text-[#B0B7CF]">Capítulos (formato celular 9:16)</p>
+                <h3 className="font-display text-xl font-bold truncate">
+                  {activeComicForEpisodes.title}
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setActiveComicForEpisodes(null)}
+                className="min-h-[40px] px-3 text-xs font-medium text-[#B0B7CF] hover:text-white cursor-pointer shrink-0"
+              >
+                Cerrar
+              </button>
+            </div>
+
+            {loadingEpisodes ? (
+              <p className="text-sm text-[#B0B7CF]">Cargando capítulos...</p>
+            ) : episodes.length === 0 ? (
+              <p className="text-sm text-[#B0B7CF]">
+                Aún no hay capítulos agregados. Añade el capítulo 1 aquí abajo.
+              </p>
+            ) : (
+              <div className="divide-y divide-[#F4C96B]/15">
+                {episodes.map((ep) => (
+                  <div
+                    key={ep.episodeId}
+                    className="py-3 flex items-center justify-between gap-3"
+                  >
+                    <div className="min-w-0">
+                      <p className="text-sm font-semibold truncate">
+                        <span className="text-[#B0B7CF] tabular-nums mr-2">#{ep.number}</span>
+                        {ep.title}
+                      </p>
+                      <p className="text-xs text-[#B0B7CF] tabular-nums">
+                        {ep.pageUrls.length}{' '}
+                        {ep.pageUrls.length === 1 ? 'página 9:16' : 'páginas 9:16'}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => void handleDeleteEpisode(ep.episodeId)}
+                      aria-label={`Eliminar capítulo ${ep.title}`}
+                      className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-lg text-[#B0B7CF] hover:text-[#FF7B85] hover:bg-white/5 cursor-pointer shrink-0"
+                    >
+                      <Trash2 className="w-4 h-4" />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            <form
+              onSubmit={(e) => void handleAddEpisode(e)}
+              className="pt-4 border-t border-[#F4C96B]/18 flex flex-col gap-3.5"
+            >
+              <h4 className="font-display text-base font-bold">Añadir capítulo (9:16)</h4>
+              <div className="grid grid-cols-3 gap-3">
+                <div className="col-span-1 flex flex-col gap-1">
+                  <label htmlFor="ep-number" className="text-xs font-medium text-[#D4DAEE]">
+                    Número
+                  </label>
+                  <input
+                    id="ep-number"
+                    type="number"
+                    min={LIMITS.episodeNumberMin}
+                    max={LIMITS.episodeNumberMax}
+                    value={epNumber}
+                    onChange={(e) => setEpNumber(Number(e.target.value) || 1)}
+                    className="w-full min-h-[44px] px-3 rounded-xl bg-[#090B14] border border-[#F4C96B]/20 text-sm tabular-nums text-[#F9F4E8] focus:outline-none focus:border-[#DC323C]"
+                  />
+                </div>
+                <div className="col-span-2 flex flex-col gap-1">
+                  <label htmlFor="ep-title" className="text-xs font-medium text-[#D4DAEE]">
+                    Título del capítulo *
+                  </label>
+                  <input
+                    id="ep-title"
+                    type="text"
+                    required
+                    minLength={LIMITS.titleMin}
+                    maxLength={LIMITS.titleMax}
+                    value={epTitle}
+                    onChange={(e) => setEpTitle(e.target.value)}
+                    placeholder="El despertar"
+                    className="w-full min-h-[44px] px-3.5 rounded-xl bg-[#090B14] border border-[#F4C96B]/20 text-sm text-[#F9F4E8] placeholder:text-[#7C84A0] focus:outline-none focus:border-[#DC323C]"
+                  />
+                </div>
+              </div>
+
+              <div className="flex flex-col gap-1">
+                <label htmlFor="ep-urls" className="text-xs font-medium text-[#D4DAEE]">
+                  URLs de páginas en tamaño 9:16 (1080 × 1920 px · máx. 10, una por línea, https://)
+                </label>
+                <textarea
+                  id="ep-urls"
+                  rows={3}
+                  value={epUrlsText}
+                  onChange={(e) => setEpUrlsText(e.target.value)}
+                  placeholder={
+                    'https://ejemplo.com/pagina-1-9x16.jpg\nhttps://ejemplo.com/pagina-2-9x16.jpg'
+                  }
+                  className="w-full p-3.5 rounded-xl bg-[#090B14] border border-[#F4C96B]/20 text-xs text-[#F9F4E8] placeholder:text-[#7C84A0] focus:outline-none focus:border-[#DC323C] resize-none"
+                />
+              </div>
+
+              <div className="flex flex-col gap-1">
+                <label htmlFor="ep-notes" className="text-xs font-medium text-[#D4DAEE]">
+                  Nota del autor o fragmento narrativo (opcional)
+                </label>
+                <textarea
+                  id="ep-notes"
+                  rows={3}
+                  maxLength={LIMITS.episodeNotesMax}
+                  value={epNotes}
+                  onChange={(e) => setEpNotes(e.target.value)}
+                  placeholder="Comparte el guión o un mensaje para tus lectores..."
+                  className="w-full p-3.5 rounded-xl bg-[#090B14] border border-[#F4C96B]/20 text-sm text-[#F9F4E8] placeholder:text-[#7C84A0] focus:outline-none focus:border-[#DC323C] resize-none"
+                />
+              </div>
+
+              <button
+                type="submit"
+                disabled={savingEp}
+                className="min-h-[48px] px-5 rounded-xl bg-[#DC323C] hover:bg-[#EE444F] disabled:opacity-60 text-sm font-bold text-white transition-colors cursor-pointer"
+              >
+                {savingEp ? 'Publicando capítulo...' : 'Guardar capítulo'}
+              </button>
+            </form>
+          </section>
+        )}
+
+        {/* Author's Works List — every published work has TWO prominent buttons: Editar & Impulsar */}
+        <section className="flex flex-col gap-4">
+          <div className="flex items-center justify-between">
+            <h3 className="font-display text-lg font-bold">Mis obras (9:16)</h3>
+            <span className="text-xs text-[#B0B7CF] tabular-nums">{comics.length}</span>
+          </div>
+
+          {loading ? (
+            <div className="flex flex-col gap-3">
+              {Array.from({ length: 2 }).map((_, i) => (
+                <div key={i} className="h-32 rounded-xl bg-[#111526] animate-pulse" />
+              ))}
+            </div>
+          ) : comics.length === 0 ? (
+            <div className="rounded-2xl bg-[#111526] p-8 text-center">
+              <p className="font-display text-lg font-bold mb-1">Aún no has publicado obras</p>
+              <p className="text-sm text-[#B0B7CF] mb-5">
+                Sube tu primer cómic en formato vertical para celular (9:16) para aparecer en el
+                catálogo.
+              </p>
+              <button
+                type="button"
+                onClick={openNewComicForm}
+                className="min-h-[48px] px-6 rounded-xl bg-[#DC323C] hover:bg-[#EE444F] text-sm font-bold text-white inline-flex items-center gap-2 transition-colors cursor-pointer"
+              >
+                <Plus className="w-4 h-4" />
+                <span>Publicar mi primera obra</span>
+              </button>
+            </div>
+          ) : (
+            <div className="flex flex-col divide-y divide-[#F4C96B]/15">
+              {comics.map((comic) => (
+                <article key={comic.comicId} className="py-5 flex gap-4 items-start">
+                  <button
+                    type="button"
+                    onClick={() => onPreviewComic(comic)}
+                    className="w-20 aspect-[9/16] rounded-lg overflow-hidden bg-[#111526] shrink-0 cursor-pointer ring-1 ring-[#F4C96B]/22"
+                  >
+                    <CoverArtwork
+                      src={comic.coverUrl}
+                      alt={comic.title}
+                      title={comic.title}
+                      author={comic.authorName}
+                      genre={comic.genre}
+                    />
+                  </button>
+
+                  <div className="flex-1 min-w-0 flex flex-col gap-1.5">
+                    <h4 className="font-display text-base sm:text-lg font-bold leading-snug truncate">
+                      {comic.title}
+                    </h4>
+                    <p className="text-xs text-[#B0B7CF] tabular-nums">
+                      {comic.status === 'published' ? 'Publicado' : 'Borrador'} · {comic.genre} ·{' '}
+                      9:16 · {comic.episodeCount}{' '}
+                      {comic.episodeCount === 1 ? 'capítulo' : 'capítulos'}
+                    </p>
+                    <p className="text-xs text-[#C9CFE6] line-clamp-2 leading-relaxed">
+                      {comic.synopsis}
+                    </p>
+
+                    {/* Primary TWO buttons required on every published work: Editar & Impulsar */}
+                    <div className="grid grid-cols-2 gap-2 pt-2 max-w-xs">
+                      <button
+                        type="button"
+                        onClick={() => openEditComicForm(comic)}
+                        className="min-h-[44px] px-3 rounded-xl bg-[#191F36] hover:bg-[#222A46] text-xs font-semibold text-[#F9F4E8] inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+                      >
+                        <Edit3 className="w-3.5 h-3.5" />
+                        <span>Editar</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => setBoostTargetComic(comic)}
+                        className="min-h-[44px] px-3 rounded-xl bg-[#DC323C] hover:bg-[#EE444F] text-xs font-bold text-white inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+                      >
+                        <Rocket className="w-3.5 h-3.5" />
+                        <span>Impulsar</span>
+                      </button>
+                    </div>
+
+                    {/* Secondary management links */}
+                    <div className="flex items-center gap-3 pt-1">
+                      <button
+                        type="button"
+                        onClick={() => void openEpisodesPanel(comic)}
+                        className="text-xs text-[#D4DAEE] hover:text-white inline-flex items-center gap-1 cursor-pointer min-h-[36px]"
+                      >
+                        <Layers className="w-3.5 h-3.5" />
+                        <span>Gestionar capítulos</span>
+                      </button>
+
+                      {confirmDeleteComicId === comic.comicId ? (
+                        <div className="flex items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() => void handleDeleteComic(comic.comicId)}
+                            className="text-xs font-bold text-[#FF7B85] cursor-pointer min-h-[36px]"
+                          >
+                            Confirmar eliminar
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setConfirmDeleteComicId(null)}
+                            className="text-xs text-[#B0B7CF] cursor-pointer min-h-[36px]"
+                          >
+                            No
+                          </button>
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => setConfirmDeleteComicId(comic.comicId)}
+                          className="text-xs text-[#B0B7CF] hover:text-[#FF7B85] inline-flex items-center gap-1 cursor-pointer min-h-[36px]"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                          <span>Eliminar</span>
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                </article>
+              ))}
+            </div>
+          )}
+        </section>
+
+        <div className="pt-4">
+          <PayPalDonateButton />
+        </div>
+      </main>
+
+      {boostTargetComic && (
+        <PayPalBoostModal comic={boostTargetComic} onClose={() => setBoostTargetComic(null)} />
+      )}
+    </div>
+  );
+}

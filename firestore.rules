@@ -1,0 +1,481 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // === Global Hardened Primitives ===
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(uid) {
+      return isSignedIn() && request.auth.uid == uid;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidHandle(handle) {
+      return handle is string && handle.size() >= 3 && handle.size() <= 40 && handle.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidUrl(url, maxLen) {
+      return url is string && url.size() <= maxLen && (url.size() == 0 || url.matches('^https://.+'));
+    }
+
+    function isValidImageSource(url, maxLen) {
+      return url is string
+        && url.size() <= maxLen
+        && (
+          url.size() == 0
+          || url.matches('^https://.+')
+          || url.matches('^data:image/(jpeg|webp|png);base64,[a-zA-Z0-9+/=]+$')
+        );
+    }
+
+    function isValidGenre(genre) {
+      return genre in [
+        'Fantasía',
+        'Ciencia ficción',
+        'Acción',
+        'Fantasía oscura',
+        'Aventura',
+        'Drama',
+        'Horror',
+        'Comedia',
+        'Otro'
+      ];
+    }
+
+    function isValidStatus(status) {
+      return status in ['draft', 'published'];
+    }
+
+    // === Validation Blueprints ===
+    function isValidAuthor(data, authorId) {
+      return data.keys().hasAll(['authorId', 'displayName', 'handle', 'bio', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['authorId', 'displayName', 'handle', 'bio', 'country', 'socialUrl', 'photoUrl', 'createdAt', 'updatedAt'])
+        && data.authorId == authorId
+        && data.authorId == request.auth.uid
+        && isValidId(data.authorId)
+        && data.displayName is string && data.displayName.size() >= 2 && data.displayName.size() <= 80
+        && isValidHandle(data.handle)
+        && data.bio is string && data.bio.size() <= 400
+        && (!('country' in data) || (data.country is string && data.country.size() <= 80))
+        && (!('socialUrl' in data) || isValidUrl(data.socialUrl, 240))
+        && (!('photoUrl' in data) || isValidImageSource(data.photoUrl, 60000))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAuthorPrivateInfo(data, authorId) {
+      return data.keys().hasAll(['authorId', 'email', 'updatedAt'])
+        && data.keys().hasOnly(['authorId', 'email', 'updatedAt'])
+        && data.authorId == authorId
+        && data.authorId == request.auth.uid
+        && isValidId(data.authorId)
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 160
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidReader(data, readerId) {
+      return data.keys().hasAll(['readerId', 'displayName', 'handle', 'bio', 'avatarUrl', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['readerId', 'displayName', 'handle', 'bio', 'avatarUrl', 'createdAt', 'updatedAt'])
+        && data.readerId == readerId
+        && data.readerId == request.auth.uid
+        && isValidId(data.readerId)
+        && data.displayName is string && data.displayName.size() >= 2 && data.displayName.size() <= 80
+        && isValidHandle(data.handle)
+        && data.bio is string && data.bio.size() <= 300
+        && isValidImageSource(data.avatarUrl, 60000)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidReaderPrivateInfo(data, readerId) {
+      return data.keys().hasAll(['readerId', 'email', 'updatedAt'])
+        && data.keys().hasOnly(['readerId', 'email', 'updatedAt'])
+        && data.readerId == readerId
+        && data.readerId == request.auth.uid
+        && isValidId(data.readerId)
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 160
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidFavoriteComic(data, readerId, comicId) {
+      return data.keys().hasAll(['comicId', 'readerId', 'title', 'authorName', 'genre', 'coverUrl', 'addedAt'])
+        && data.keys().hasOnly(['comicId', 'readerId', 'title', 'authorName', 'genre', 'coverUrl', 'addedAt'])
+        && data.comicId == comicId
+        && isValidId(data.comicId)
+        && data.readerId == readerId
+        && data.readerId == request.auth.uid
+        && isValidId(data.readerId)
+        && data.title is string && data.title.size() >= 2 && data.title.size() <= 100
+        && data.authorName is string && data.authorName.size() >= 2 && data.authorName.size() <= 80
+        && isValidGenre(data.genre)
+        && isValidImageSource(data.coverUrl, 180000)
+        && data.addedAt is timestamp;
+    }
+
+    function isValidComic(data, comicId) {
+      return data.keys().hasAll([
+          'comicId',
+          'authorId',
+          'authorName',
+          'authorHandle',
+          'title',
+          'synopsis',
+          'genre',
+          'status',
+          'language',
+          'coverUrl',
+          'episodeCount',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'comicId',
+          'authorId',
+          'authorName',
+          'authorHandle',
+          'title',
+          'synopsis',
+          'genre',
+          'status',
+          'language',
+          'coverUrl',
+          'episodeCount',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.comicId == comicId
+        && isValidId(data.comicId)
+        && data.authorId == request.auth.uid
+        && isValidId(data.authorId)
+        && data.authorName is string && data.authorName.size() >= 2 && data.authorName.size() <= 80
+        && isValidHandle(data.authorHandle)
+        && data.title is string && data.title.size() >= 2 && data.title.size() <= 100
+        && data.synopsis is string && data.synopsis.size() >= 10 && data.synopsis.size() <= 1200
+        && isValidGenre(data.genre)
+        && isValidStatus(data.status)
+        && data.language is string && data.language.size() >= 2 && data.language.size() <= 10
+        && isValidImageSource(data.coverUrl, 180000)
+        && data.episodeCount is int && data.episodeCount >= 0 && data.episodeCount <= 500
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidEpisode(data, comicId, episodeId) {
+      return data.keys().hasAll([
+          'episodeId',
+          'comicId',
+          'authorId',
+          'number',
+          'title',
+          'notes',
+          'pageUrls',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'episodeId',
+          'comicId',
+          'authorId',
+          'number',
+          'title',
+          'notes',
+          'pageUrls',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.episodeId == episodeId
+        && isValidId(data.episodeId)
+        && data.comicId == comicId
+        && isValidId(data.comicId)
+        && data.authorId == request.auth.uid
+        && isValidId(data.authorId)
+        && data.number is int && data.number >= 1 && data.number <= 500
+        && data.title is string && data.title.size() >= 2 && data.title.size() <= 100
+        && data.notes is string && data.notes.size() <= 1500
+        && data.pageUrls is list
+        && data.pageUrls.size() <= 10
+        && (data.pageUrls.size() == 0 || (
+          data.pageUrls[0] is string
+          && data.pageUrls[0].size() <= 500
+          && data.pageUrls[0].matches('^https://.+')
+        ))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isParentComicOwner(comicId) {
+      return exists(/databases/$(database)/documents/comics/$(comicId))
+        && get(/databases/$(database)/documents/comics/$(comicId)).data.authorId == request.auth.uid;
+    }
+
+    function isParentComicPublished(comicId) {
+      return exists(/databases/$(database)/documents/comics/$(comicId))
+        && get(/databases/$(database)/documents/comics/$(comicId)).data.status == 'published';
+    }
+
+    // === Public Author Profiles (NO PII) ===
+    match /authors/{authorId} {
+      allow get: if isValidId(authorId);
+      allow list: if resource.data.handle is string;
+
+      allow create: if isVerifiedUser()
+        && isValidId(authorId)
+        && isValidAuthor(incoming(), authorId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedUser()
+        && isValidId(authorId)
+        && isValidAuthor(incoming(), authorId)
+        && isOwner(authorId)
+        && incoming().authorId == existing().authorId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'displayName',
+          'handle',
+          'bio',
+          'country',
+          'socialUrl',
+          'photoUrl',
+          'updatedAt'
+        ]);
+
+      allow delete: if isVerifiedUser()
+        && isValidId(authorId)
+        && isOwner(authorId);
+
+      // Private PII subcollection strictly restricted to owner
+      match /private/{infoId} {
+        allow get: if isVerifiedUser()
+          && isValidId(authorId)
+          && infoId == 'info'
+          && isOwner(authorId);
+        allow list: if false;
+
+        allow create: if isVerifiedUser()
+          && isValidId(authorId)
+          && infoId == 'info'
+          && isValidAuthorPrivateInfo(incoming(), authorId)
+          && incoming().updatedAt == request.time;
+
+        allow update: if isVerifiedUser()
+          && isValidId(authorId)
+          && infoId == 'info'
+          && isValidAuthorPrivateInfo(incoming(), authorId)
+          && isOwner(authorId)
+          && incoming().authorId == existing().authorId
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['email', 'updatedAt']);
+
+        allow delete: if isVerifiedUser()
+          && isValidId(authorId)
+          && infoId == 'info'
+          && isOwner(authorId);
+      }
+    }
+
+    // === Reader Profiles (NO PII) & Favorites ===
+    match /readers/{readerId} {
+      allow get: if isValidId(readerId);
+      allow list: if resource.data.handle is string;
+
+      allow create: if isVerifiedUser()
+        && isValidId(readerId)
+        && isValidReader(incoming(), readerId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedUser()
+        && isValidId(readerId)
+        && isValidReader(incoming(), readerId)
+        && isOwner(readerId)
+        && incoming().readerId == existing().readerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'displayName',
+          'handle',
+          'bio',
+          'avatarUrl',
+          'updatedAt'
+        ]);
+
+      allow delete: if isVerifiedUser()
+        && isValidId(readerId)
+        && isOwner(readerId);
+
+      // Private PII subcollection strictly restricted to owner
+      match /private/{infoId} {
+        allow get: if isVerifiedUser()
+          && isValidId(readerId)
+          && infoId == 'info'
+          && isOwner(readerId);
+        allow list: if false;
+
+        allow create: if isVerifiedUser()
+          && isValidId(readerId)
+          && infoId == 'info'
+          && isValidReaderPrivateInfo(incoming(), readerId)
+          && incoming().updatedAt == request.time;
+
+        allow update: if isVerifiedUser()
+          && isValidId(readerId)
+          && infoId == 'info'
+          && isValidReaderPrivateInfo(incoming(), readerId)
+          && isOwner(readerId)
+          && incoming().readerId == existing().readerId
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['email', 'updatedAt']);
+
+        allow delete: if isVerifiedUser()
+          && isValidId(readerId)
+          && infoId == 'info'
+          && isOwner(readerId);
+      }
+
+      // Favorites subcollection (readable by owner for managing, and public list for shared profile links)
+      match /favorites/{comicId} {
+        allow get: if isValidId(readerId) && isValidId(comicId) && isOwner(readerId);
+        allow list: if isValidId(readerId) && isOwner(readerId);
+
+        allow create: if isVerifiedUser()
+          && isValidId(readerId)
+          && isValidId(comicId)
+          && isOwner(readerId)
+          && isValidFavoriteComic(incoming(), readerId, comicId)
+          && incoming().addedAt == request.time
+          && isParentComicPublished(comicId);
+
+        allow update: if false;
+
+        allow delete: if isVerifiedUser()
+          && isValidId(readerId)
+          && isValidId(comicId)
+          && isOwner(readerId);
+      }
+    }
+
+    // === Comic Works (9:16 Mobile Size) ===
+    match /comics/{comicId} {
+      allow get: if isValidId(comicId)
+        && (
+          resource.data.status == 'published'
+          || (isSignedIn() && resource.data.authorId == request.auth.uid)
+        );
+
+      allow list: if resource.data.status == 'published'
+        || (isSignedIn() && resource.data.authorId == request.auth.uid);
+
+      allow create: if isVerifiedUser()
+        && isValidId(comicId)
+        && isValidComic(incoming(), comicId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && exists(/databases/$(database)/documents/authors/$(request.auth.uid));
+
+      allow update: if isVerifiedUser()
+        && isValidId(comicId)
+        && isValidComic(incoming(), comicId)
+        && (
+          existing().authorId == request.auth.uid
+          && incoming().authorId == existing().authorId
+          && incoming().comicId == existing().comicId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'title',
+              'synopsis',
+              'genre',
+              'status',
+              'language',
+              'coverUrl',
+              'authorName',
+              'authorHandle',
+              'updatedAt'
+            ])
+            || incoming().diff(existing()).affectedKeys().hasOnly([
+              'episodeCount',
+              'updatedAt'
+            ])
+          )
+        );
+
+      allow delete: if isVerifiedUser()
+        && isValidId(comicId)
+        && existing().authorId == request.auth.uid;
+
+      // === Episodes Subcollection (Master Gate Sync) ===
+      match /episodes/{episodeId} {
+        allow get: if isValidId(comicId)
+          && isValidId(episodeId)
+          && (
+            isParentComicPublished(comicId)
+            || (isSignedIn() && isParentComicOwner(comicId))
+          );
+
+        allow list: if isValidId(comicId)
+          && (
+            isParentComicPublished(comicId)
+            || (isSignedIn() && isParentComicOwner(comicId))
+          );
+
+        allow create: if isVerifiedUser()
+          && isValidId(comicId)
+          && isValidId(episodeId)
+          && isValidEpisode(incoming(), comicId, episodeId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && isParentComicOwner(comicId);
+
+        allow update: if isVerifiedUser()
+          && isValidId(comicId)
+          && isValidId(episodeId)
+          && isValidEpisode(incoming(), comicId, episodeId)
+          && existing().authorId == request.auth.uid
+          && incoming().authorId == existing().authorId
+          && incoming().comicId == existing().comicId
+          && incoming().episodeId == existing().episodeId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'number',
+            'title',
+            'notes',
+            'pageUrls',
+            'updatedAt'
+          ])
+          && isParentComicOwner(comicId);
+
+        allow delete: if isVerifiedUser()
+          && isValidId(comicId)
+          && isValidId(episodeId)
+          && existing().authorId == request.auth.uid
+          && isParentComicOwner(comicId);
+      }
+    }
+  }
+}

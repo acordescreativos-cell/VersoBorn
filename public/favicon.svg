@@ -1,0 +1,66 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" fill="none">
+  <defs>
+    <radialGradient id="vb-bg" cx="50%" cy="38%" r="70%">
+      <stop offset="0%" stop-color="#1E2546" />
+      <stop offset="55%" stop-color="#0D1020" />
+      <stop offset="100%" stop-color="#07080F" />
+    </radialGradient>
+    <linearGradient id="vb-gold" x1="64" y1="16" x2="64" y2="66" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFF2CC" />
+      <stop offset="55%" stop-color="#F4C96B" />
+      <stop offset="100%" stop-color="#D99438" />
+    </linearGradient>
+    <linearGradient id="vb-crimson" x1="64" y1="64" x2="64" y2="112" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FF6B73" />
+      <stop offset="45%" stop-color="#DC323C" />
+      <stop offset="100%" stop-color="#6B1018" />
+    </linearGradient>
+    <linearGradient id="vb-horizon" x1="16" y1="64" x2="112" y2="64" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#DC323C" stop-opacity="0" />
+      <stop offset="28%" stop-color="#DC323C" stop-opacity="0.9" />
+      <stop offset="50%" stop-color="#FFE5A6" />
+      <stop offset="72%" stop-color="#DC323C" stop-opacity="0.9" />
+      <stop offset="100%" stop-color="#DC323C" stop-opacity="0" />
+    </linearGradient>
+    <clipPath id="vb-upper">
+      <rect x="0" y="0" width="128" height="64" />
+    </clipPath>
+    <clipPath id="vb-lower">
+      <rect x="0" y="64" width="128" height="64" />
+    </clipPath>
+  </defs>
+
+  <rect width="128" height="128" rx="28" fill="url(#vb-bg)" />
+  <rect x="3" y="3" width="122" height="122" rx="25" stroke="#F4C96B" stroke-opacity="0.24" stroke-width="2" />
+
+  <!-- Soft outer starlight halo (Sky inspiration) -->
+  <circle cx="64" cy="54" r="30" fill="#F4C96B" fill-opacity="0.14" />
+  <circle cx="64" cy="76" r="24" fill="#DC323C" fill-opacity="0.16" />
+
+  <!-- Upper half: Winged Child of Light diamond / V crest -->
+  <g clip-path="url(#vb-upper)">
+    <!-- Luminous outstretched wings -->
+    <path d="M64 56 L22 36 L38 56 L64 64 Z" fill="url(#vb-gold)" fill-opacity="0.92" />
+    <path d="M64 56 L106 36 L90 56 L64 64 Z" fill="url(#vb-gold)" fill-opacity="0.92" />
+    <!-- Central rising diamond star -->
+    <path d="M64 16 L76 46 L64 64 L52 46 Z" fill="#FFF7DF" />
+    <path d="M64 22 L72 45 L64 58 L56 45 Z" fill="url(#vb-gold)" />
+  </g>
+
+  <!-- Lower half: Mirrored upside-down ember reflection (Stranger Things inspiration) -->
+  <g clip-path="url(#vb-lower)">
+    <path d="M64 72 L26 90 L42 72 L64 64 Z" fill="url(#vb-crimson)" fill-opacity="0.88" />
+    <path d="M64 72 L102 90 L86 72 L64 64 Z" fill="url(#vb-crimson)" fill-opacity="0.88" />
+    <path d="M64 112 L75 82 L64 64 L53 82 Z" fill="url(#vb-crimson)" />
+  </g>
+
+  <!-- Glowing twin-world horizon line -->
+  <rect x="14" y="62.5" width="100" height="3" rx="1.5" fill="url(#vb-horizon)" />
+  <circle cx="64" cy="64" r="4.5" fill="#FFF7DF" />
+
+  <!-- Tiny starlight motes -->
+  <circle cx="34" cy="24" r="2" fill="#FFE5A6" fill-opacity="0.85" />
+  <circle cx="96" cy="28" r="1.6" fill="#FFE5A6" fill-opacity="0.7" />
+  <circle cx="28" cy="100" r="1.8" fill="#FF6B73" fill-opacity="0.7" />
+  <circle cx="98" cy="96" r="1.5" fill="#FF6B73" fill-opacity="0.6" />
+</svg>

@@ -1,0 +1,426 @@
+{
+  "entities": {
+    "Author": {
+      "title": "Author",
+      "description": "Public author profile without PII.",
+      "type": "object",
+      "properties": {
+        "authorId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID of the author."
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 80,
+          "description": "Public pen name shown on published comics."
+        },
+        "handle": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 40,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Creator handle without spaces."
+        },
+        "bio": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 400,
+          "description": "Short creator biography."
+        },
+        "country": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 80,
+          "description": "Optional country or city."
+        },
+        "socialUrl": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 240,
+          "description": "Optional external social or portfolio URL (https://)."
+        },
+        "photoUrl": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 60000,
+          "description": "Optional avatar URL (https://) or compressed base64 image data URI."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of profile creation."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of last profile update."
+        }
+      },
+      "required": [
+        "authorId",
+        "displayName",
+        "handle",
+        "bio",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "AuthorPrivateInfo": {
+      "title": "AuthorPrivateInfo",
+      "description": "Private PII document strictly accessible only by the owner.",
+      "type": "object",
+      "properties": {
+        "authorId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Owner Firebase Auth UID."
+        },
+        "email": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 160,
+          "description": "Private contact email address."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of last update."
+        }
+      },
+      "required": ["authorId", "email", "updatedAt"]
+    },
+    "ReaderProfile": {
+      "title": "ReaderProfile",
+      "description": "Public reader profile with custom avatar and bio (NO PII).",
+      "type": "object",
+      "properties": {
+        "readerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID of the reader."
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 80,
+          "description": "Reader display name."
+        },
+        "handle": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 40,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Reader username handle."
+        },
+        "bio": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 300,
+          "description": "Short reader bio."
+        },
+        "avatarUrl": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 60000,
+          "description": "Optional avatar URL (https://) or compressed data URI image."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of creation."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of last update."
+        }
+      },
+      "required": [
+        "readerId",
+        "displayName",
+        "handle",
+        "bio",
+        "avatarUrl",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ReaderPrivateInfo": {
+      "title": "ReaderPrivateInfo",
+      "description": "Private PII document for reader email.",
+      "type": "object",
+      "properties": {
+        "readerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "email": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 160
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["readerId", "email", "updatedAt"]
+    },
+    "FavoriteComic": {
+      "title": "FavoriteComic",
+      "description": "Bookmark entry referencing a favorite comic work inside a reader's profile.",
+      "type": "object",
+      "properties": {
+        "comicId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "readerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 100
+        },
+        "authorName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 80
+        },
+        "genre": {
+          "type": "string",
+          "enum": [
+            "Fantasía",
+            "Ciencia ficción",
+            "Acción",
+            "Fantasía oscura",
+            "Aventura",
+            "Drama",
+            "Horror",
+            "Comedia",
+            "Otro"
+          ]
+        },
+        "coverUrl": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 180000
+        },
+        "addedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "comicId",
+        "readerId",
+        "title",
+        "authorName",
+        "genre",
+        "coverUrl",
+        "addedAt"
+      ]
+    },
+    "Comic": {
+      "title": "Comic",
+      "description": "Published or draft comic work formatted in 9:16 mobile size.",
+      "type": "object",
+      "properties": {
+        "comicId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "authorId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "authorName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 80
+        },
+        "authorHandle": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 40,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 100
+        },
+        "synopsis": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 1200
+        },
+        "genre": {
+          "type": "string",
+          "enum": [
+            "Fantasía",
+            "Ciencia ficción",
+            "Acción",
+            "Fantasía oscura",
+            "Aventura",
+            "Drama",
+            "Horror",
+            "Comedia",
+            "Otro"
+          ]
+        },
+        "status": {
+          "type": "string",
+          "enum": ["draft", "published"]
+        },
+        "language": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 10
+        },
+        "coverUrl": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 180000,
+          "description": "9:16 vertical cover image URL (https://) or compressed data URI image."
+        },
+        "episodeCount": {
+          "type": "number"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "comicId",
+        "authorId",
+        "authorName",
+        "authorHandle",
+        "title",
+        "synopsis",
+        "genre",
+        "status",
+        "language",
+        "coverUrl",
+        "episodeCount",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Episode": {
+      "title": "Episode",
+      "description": "Single episode or chapter of a comic work formatted for 9:16 mobile reading.",
+      "type": "object",
+      "properties": {
+        "episodeId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "comicId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "authorId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "number": {
+          "type": "number"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 100
+        },
+        "notes": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 1500
+        },
+        "pageUrls": {
+          "type": "array"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "episodeId",
+        "comicId",
+        "authorId",
+        "number",
+        "title",
+        "notes",
+        "pageUrls",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/authors/{authorId}": {
+      "schema": { "$ref": "#/entities/Author" },
+      "description": "Public creator profiles without PII."
+    },
+    "/authors/{authorId}/private/{infoId}": {
+      "schema": { "$ref": "#/entities/AuthorPrivateInfo" },
+      "description": "Private PII document strictly owned by the author."
+    },
+    "/readers/{readerId}": {
+      "schema": { "$ref": "#/entities/ReaderProfile" },
+      "description": "Public reader profiles with custom avatar and bio."
+    },
+    "/readers/{readerId}/private/{infoId}": {
+      "schema": { "$ref": "#/entities/ReaderPrivateInfo" },
+      "description": "Private reader PII document strictly owned by the reader."
+    },
+    "/readers/{readerId}/favorites/{comicId}": {
+      "schema": { "$ref": "#/entities/FavoriteComic" },
+      "description": "Saved favorite comic works belonging to a reader."
+    },
+    "/comics/{comicId}": {
+      "schema": { "$ref": "#/entities/Comic" },
+      "description": "Comic works published in the catalog or held as drafts by their author (9:16 mobile size)."
+    },
+    "/comics/{comicId}/episodes/{episodeId}": {
+      "schema": { "$ref": "#/entities/Episode" },
+      "description": "Episodes/chapters belonging to a comic work."
+    }
+  }
+}

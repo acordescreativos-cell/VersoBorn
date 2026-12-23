@@ -1,0 +1,293 @@
+import { useState } from 'react';
+import { signInWithPopup, type User } from 'firebase/auth';
+import { ArrowLeft, CheckCircle2, LogIn } from 'lucide-react';
+import { auth, googleProvider } from '../firebase';
+import { saveAuthorProfile, validateHandle, validateOptionalHttpsUrl } from '../services/comicService';
+import { LIMITS, type AuthorProfile } from '../types';
+
+interface AuthorRegisterViewProps {
+  user: User | null;
+  existingProfile: AuthorProfile | null;
+  onBack: () => void;
+  onSuccess: (profile: AuthorProfile) => void;
+}
+
+function suggestHandle(user: User): string {
+  const base = (user.email?.split('@')[0] || user.displayName || 'autor')
+    .toLowerCase()
+    .replace(/[^a-z0-9_-]+/g, '')
+    .slice(0, 24);
+  return base.length >= 3 ? base : `autor_${user.uid.slice(0, 6)}`;
+}
+
+export function AuthorRegisterView({
+  user,
+  existingProfile,
+  onBack,
+  onSuccess,
+}: AuthorRegisterViewProps) {
+  const [displayName, setDisplayName] = useState(
+    existingProfile?.displayName ?? user?.displayName ?? '',
+  );
+  const [handle, setHandle] = useState(
+    existingProfile?.handle ?? (user ? suggestHandle(user) : ''),
+  );
+  const [bio, setBio] = useState(existingProfile?.bio ?? '');
+  const [country, setCountry] = useState(existingProfile?.country ?? '');
+  const [socialUrl, setSocialUrl] = useState(existingProfile?.socialUrl ?? '');
+  const [authLoading, setAuthLoading] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  const handleGoogleSignIn = async () => {
+    setErrorMsg(null);
+    setAuthLoading(true);
+    try {
+      const cred = await signInWithPopup(auth, googleProvider);
+      if (!displayName && cred.user.displayName) {
+        setDisplayName(cred.user.displayName.slice(0, LIMITS.displayNameMax));
+      }
+      if (!handle) {
+        setHandle(suggestHandle(cred.user));
+      }
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : '';
+      if (msg.includes('popup-closed-by-user')) {
+        setErrorMsg('Cerraste la ventana antes de completar el inicio de sesión.');
+      } else {
+        setErrorMsg('No pudimos iniciar sesión con Google. Inténtalo de nuevo.');
+      }
+    } finally {
+      setAuthLoading(false);
+    }
+  };
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!user) {
+      setErrorMsg('Primero inicia sesión con tu cuenta de Google.');
+      return;
+    }
+
+    setErrorMsg(null);
+
+    if (displayName.trim().length < LIMITS.displayNameMin) {
+      setErrorMsg('Escribe tu nombre artístico o nombre de autor (mínimo 2 caracteres).');
+      return;
+    }
+
+    const handleErr = validateHandle(handle);
+    if (handleErr) {
+      setErrorMsg(handleErr);
+      return;
+    }
+
+    const socialErr = validateOptionalHttpsUrl(socialUrl, LIMITS.socialUrlMax, 'Tu red o portafolio');
+    if (socialErr) {
+      setErrorMsg(socialErr);
+      return;
+    }
+
+    setSubmitting(true);
+    try {
+      const saved = await saveAuthorProfile({
+        authorId: user.uid,
+        email: user.email ?? '',
+        displayName,
+        handle,
+        bio,
+        country,
+        socialUrl,
+        photoUrl: user.photoURL && user.photoURL.startsWith('https://') ? user.photoURL : '',
+        isNew: !existingProfile,
+      });
+      onSuccess(saved);
+    } catch (err) {
+      setErrorMsg(
+        err instanceof Error && !err.message.startsWith('{')
+          ? err.message
+          : 'No pudimos guardar tu perfil de autor. Revisa los datos e intenta de nuevo.',
+      );
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  return (
+    <div className="min-h-[100dvh] bg-[#090B14] text-[#F9F4E8] flex flex-col">
+      <header className="sticky top-0 z-30 bg-[#090B14]/88 backdrop-blur-md border-b border-[#F4C96B]/18">
+        <div className="max-w-xl mx-auto px-4 sm:px-6 h-14 flex items-center justify-between gap-4">
+          <button
+            type="button"
+            onClick={onBack}
+            className="min-h-[44px] -ml-2 px-2 flex items-center gap-1.5 text-sm font-medium text-[#F9F4E8] hover:text-white transition-colors cursor-pointer whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#DC323C] rounded-lg"
+          >
+            <ArrowLeft className="w-5 h-5" />
+            <span>Atrás</span>
+          </button>
+          <h1 className="font-display text-base font-bold truncate">
+            {existingProfile ? 'Editar perfil' : 'Registro de autor'}
+          </h1>
+          <div className="w-16" aria-hidden="true" />
+        </div>
+      </header>
+
+      <main className="flex-1 max-w-xl w-full mx-auto px-4 sm:px-6 py-7 pb-safe">
+        {!user ? (
+          <div className="flex flex-col items-center text-center py-8">
+            <h2 className="font-display text-3xl font-extrabold tracking-tight text-balance mb-3">
+              Crea tu cuenta de autor
+            </h2>
+            <p className="text-sm text-[#B0B7CF] max-w-sm leading-relaxed mb-8">
+              Conecta tu cuenta de Google para proteger tus obras, editar tus capítulos desde
+              cualquier celular y aparecer en el catálogo público.
+            </p>
+
+            <button
+              type="button"
+              onClick={() => void handleGoogleSignIn()}
+              disabled={authLoading}
+              className="w-full max-w-xs min-h-[54px] px-6 rounded-xl bg-[#F9F4E8] hover:bg-white active:scale-[0.98] disabled:opacity-60 text-[#090B14] text-sm font-bold flex items-center justify-center gap-2.5 transition-all cursor-pointer shadow-lg shadow-black/40"
+            >
+              <LogIn className="w-4 h-4 shrink-0" />
+              <span>{authLoading ? 'Conectando...' : 'Continuar con Google'}</span>
+            </button>
+
+            {errorMsg && (
+              <p role="alert" className="mt-5 text-sm text-[#FF7B85] max-w-xs">
+                {errorMsg}
+              </p>
+            )}
+          </div>
+        ) : (
+          <form onSubmit={(e) => void handleSubmit(e)} className="flex flex-col gap-5" noValidate>
+            <div className="flex items-center gap-3 pb-4 border-b border-[#F4C96B]/18">
+              <CheckCircle2 className="w-5 h-5 text-[#DC323C] shrink-0" />
+              <div className="min-w-0">
+                <p className="text-sm font-medium text-[#F9F4E8] truncate">
+                  {user.email || 'Cuenta conectada'}
+                </p>
+                <p className="text-xs text-[#B0B7CF]">
+                  Tu correo es privado y nunca se muestra en el catálogo.
+                </p>
+              </div>
+            </div>
+
+            <div className="flex flex-col gap-1.5">
+              <label htmlFor="author-displayName" className="text-sm font-medium text-[#F9F4E8]">
+                Nombre artístico o de autor *
+              </label>
+              <input
+                id="author-displayName"
+                type="text"
+                required
+                minLength={LIMITS.displayNameMin}
+                maxLength={LIMITS.displayNameMax}
+                value={displayName}
+                onChange={(e) => setDisplayName(e.target.value)}
+                placeholder="Ej. Kevlas H. M."
+                className="w-full min-h-[48px] px-4 rounded-xl bg-[#111526] border border-[#F4C96B]/20 text-sm text-[#F9F4E8] placeholder:text-[#7C84A0] focus:outline-none focus:border-[#DC323C] transition-colors"
+              />
+            </div>
+
+            <div className="flex flex-col gap-1.5">
+              <label htmlFor="author-handle" className="text-sm font-medium text-[#F9F4E8]">
+                Usuario / Alias *
+              </label>
+              <div className="relative">
+                <span
+                  aria-hidden="true"
+                  className="absolute left-4 top-1/2 -translate-y-1/2 text-sm text-[#7C84A0]"
+                >
+                  @
+                </span>
+                <input
+                  id="author-handle"
+                  type="text"
+                  required
+                  minLength={LIMITS.handleMin}
+                  maxLength={LIMITS.handleMax}
+                  value={handle}
+                  onChange={(e) => setHandle(e.target.value.replace(/[^a-zA-Z0-9_-]/g, ''))}
+                  placeholder="tu_alias"
+                  className="w-full min-h-[48px] pl-8 pr-4 rounded-xl bg-[#111526] border border-[#F4C96B]/20 text-sm text-[#F9F4E8] placeholder:text-[#7C84A0] focus:outline-none focus:border-[#DC323C] transition-colors"
+                />
+              </div>
+              <p className="text-xs text-[#B0B7CF]">
+                Solo letras, números, guión (-) o guión bajo (_).
+              </p>
+            </div>
+
+            <div className="flex flex-col gap-1.5">
+              <div className="flex items-center justify-between">
+                <label htmlFor="author-bio" className="text-sm font-medium text-[#F9F4E8]">
+                  Biografía corta
+                </label>
+                <span className="text-xs text-[#8C94B0] tabular-nums">
+                  {bio.length}/{LIMITS.bioMax}
+                </span>
+              </div>
+              <textarea
+                id="author-bio"
+                rows={3}
+                maxLength={LIMITS.bioMax}
+                value={bio}
+                onChange={(e) => setBio(e.target.value)}
+                placeholder="Cuenta brevemente qué mundos e historias creas..."
+                className="w-full p-4 rounded-xl bg-[#111526] border border-[#F4C96B]/20 text-sm text-[#F9F4E8] placeholder:text-[#7C84A0] focus:outline-none focus:border-[#DC323C] transition-colors resize-none"
+              />
+            </div>
+
+            <div className="flex flex-col gap-1.5">
+              <label htmlFor="author-country" className="text-sm font-medium text-[#F9F4E8]">
+                País o ciudad
+              </label>
+              <input
+                id="author-country"
+                type="text"
+                maxLength={LIMITS.countryMax}
+                value={country}
+                onChange={(e) => setCountry(e.target.value)}
+                placeholder="Ej. El Salvador"
+                className="w-full min-h-[48px] px-4 rounded-xl bg-[#111526] border border-[#F4C96B]/20 text-sm text-[#F9F4E8] placeholder:text-[#7C84A0] focus:outline-none focus:border-[#DC323C] transition-colors"
+              />
+            </div>
+
+            <div className="flex flex-col gap-1.5">
+              <label htmlFor="author-social" className="text-sm font-medium text-[#F9F4E8]">
+                Red social o portafolio (https://)
+              </label>
+              <input
+                id="author-social"
+                type="url"
+                maxLength={LIMITS.socialUrlMax}
+                value={socialUrl}
+                onChange={(e) => setSocialUrl(e.target.value)}
+                placeholder="https://instagram.com/tu_usuario"
+                className="w-full min-h-[48px] px-4 rounded-xl bg-[#111526] border border-[#F4C96B]/20 text-sm text-[#F9F4E8] placeholder:text-[#7C84A0] focus:outline-none focus:border-[#DC323C] transition-colors"
+              />
+            </div>
+
+            {errorMsg && (
+              <p role="alert" className="text-sm text-[#FF7B85]">
+                {errorMsg}
+              </p>
+            )}
+
+            <button
+              type="submit"
+              disabled={submitting}
+              className="mt-2 w-full min-h-[54px] px-6 rounded-xl bg-[#DC323C] hover:bg-[#EE444F] active:scale-[0.98] disabled:opacity-60 text-white text-sm font-bold tracking-tight transition-all cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
+            >
+              {submitting
+                ? 'Guardando perfil...'
+                : existingProfile
+                  ? 'Guardar cambios'
+                  : 'Completar registro y publicar'}
+            </button>
+          </form>
+        )}
+      </main>
+    </div>
+  );
+}
