@@ -1,39 +1,163 @@
-import { useEffect, useState } from 'react';
-import { ArrowLeft, ChevronRight, ExternalLink, Heart } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  ArrowLeft,
+  BookOpen,
+  ChevronLeft,
+  ChevronRight,
+  ExternalLink,
+  Heart,
+  Home,
+  List,
+  Share2,
+  UserPlus,
+  X,
+} from 'lucide-react';
 import {
   fetchAuthorProfile,
   fetchComicEpisodes,
   fetchEpisodePanels,
 } from '../services/comicService';
+import { paginateStoryText } from '../utils/textPagination';
 import type { AuthorProfile, ComicEpisode, ComicPanel, ComicWork } from '../types';
 import { CoverArtwork } from './CoverArtwork';
 import { RichTextRenderer } from './RichTextRenderer';
 import { SocialShareBar } from './SocialShareBar';
+import { SwipeHintOverlay } from './SwipeHintOverlay';
 
 interface ComicReaderViewProps {
   comic: ComicWork;
   onBack: () => void;
+  onGoHome: () => void;
   isFavorite: boolean;
   onToggleFavorite: (comic: ComicWork) => void;
 }
 
+type ReaderPage =
+  | {
+      kind: 'cover';
+      key: string;
+      episodeId?: undefined;
+    }
+  | {
+      kind: 'panel';
+      key: string;
+      episodeId: string;
+      episodeNumber: number;
+      episodeTitle: string;
+      imageUrl: string;
+      caption?: string;
+      panelNumber: number;
+      panelTotal: number;
+    }
+  | {
+      kind: 'text';
+      key: string;
+      episodeId: string;
+      episodeNumber: number;
+      episodeTitle: string;
+      content: string;
+      alignment: 'left' | 'center' | 'right';
+      isFirstPageOfEpisode: boolean;
+      chapterPageNumber: number;
+      chapterPageTotal: number;
+      readingMinutes: number;
+    }
+  | {
+      kind: 'note';
+      key: string;
+      episodeId: string;
+      episodeNumber: number;
+      episodeTitle: string;
+      notes: string;
+    }
+  | {
+      kind: 'loading-episode';
+      key: string;
+      episodeId: string;
+      episodeNumber: number;
+      episodeTitle: string;
+    }
+  | {
+      kind: 'end';
+      key: string;
+      episodeId?: undefined;
+    };
+
+interface FlipState {
+  direction: 'forward' | 'backward';
+  fromIndex: number;
+  toIndex: number;
+}
+
+const SWIPE_HINT_STORAGE_KEY = 'vb_reader_swipe_hint_seen_v1';
+const FLIP_DURATION_MS = 520;
+
 export function ComicReaderView({
   comic,
   onBack,
+  onGoHome,
   isFavorite,
   onToggleFavorite,
 }: ComicReaderViewProps) {
   const [episodes, setEpisodes] = useState<ComicEpisode[]>([]);
   const [authorProfile, setAuthorProfile] = useState<AuthorProfile | null>(null);
-  const [activeEpisode, setActiveEpisode] = useState<ComicEpisode | null>(null);
-  const [panels, setPanels] = useState<ComicPanel[]>([]);
-  const [loadingPanels, setLoadingPanels] = useState(false);
-  const [loading, setLoading] = useState(true);
+  const [panelsByEpisode, setPanelsByEpisode] = useState<Record<string, ComicPanel[]>>({});
+  const [loadingInitial, setLoadingInitial] = useState(true);
 
+  const [currentIndex, setCurrentIndex] = useState(0);
+  const [flip, setFlip] = useState<FlipState | null>(null);
+  const [dragDeltaX, setDragDeltaX] = useState(0);
+  const [isDragging, setIsDragging] = useState(false);
+
+  // Single-tap floating HUD controls
+  const [showHud, setShowHud] = useState(false);
+  const [showChaptersSheet, setShowChaptersSheet] = useState(false);
+  const [showShareSheet, setShowShareSheet] = useState(false);
+
+  // TikTok-style right-to-left finger swipe hint
+  const [showSwipeHint, setShowSwipeHint] = useState<boolean>(() => {
+    try {
+      return sessionStorage.getItem(SWIPE_HINT_STORAGE_KEY) !== '1';
+    } catch {
+      return true;
+    }
+  });
+
+  const pointerStartRef = useRef<{ x: number; y: number; time: number } | null>(null);
+  const flipTimerRef = useRef<number | null>(null);
+  const fetchingEpisodeIdsRef = useRef<Set<string>>(new Set());
+
+  const dismissSwipeHint = useCallback(() => {
+    setShowSwipeHint(false);
+    try {
+      sessionStorage.setItem(SWIPE_HINT_STORAGE_KEY, '1');
+    } catch {
+      // Ignore storage errors
+    }
+  }, []);
+
+  // Auto-dismiss hint gently after 6 seconds if user hasn't interacted yet
+  useEffect(() => {
+    if (!showSwipeHint) return;
+    const t = window.setTimeout(() => {
+      dismissSwipeHint();
+    }, 6000);
+    return () => window.clearTimeout(t);
+  }, [showSwipeHint, dismissSwipeHint]);
+
+  // Reset book state whenever the selected work changes
   useEffect(() => {
     let active = true;
-    const load = async () => {
-      setLoading(true);
+    setCurrentIndex(0);
+    setFlip(null);
+    setShowHud(false);
+    setShowChaptersSheet(false);
+    setShowShareSheet(false);
+    setPanelsByEpisode({});
+    fetchingEpisodeIdsRef.current.clear();
+
+    const loadBook = async () => {
+      setLoadingInitial(true);
       try {
         const [eps, author] = await Promise.all([
           fetchComicEpisodes(comic.comicId),
@@ -42,325 +166,926 @@ export function ComicReaderView({
         if (!active) return;
         setEpisodes(eps);
         setAuthorProfile(author);
+
+        // Immediately load the first episode's panels so turning from Cover -> Page 1 is instant
+        const firstEp = eps[0];
+        if (firstEp && (firstEp.panelCount ?? 0) > 0) {
+          fetchingEpisodeIdsRef.current.add(firstEp.episodeId);
+          const fetchedPanels = await fetchEpisodePanels(comic.comicId, firstEp.episodeId).catch(
+            () => [],
+          );
+          if (active) {
+            setPanelsByEpisode((prev) => ({
+              ...prev,
+              [firstEp.episodeId]: fetchedPanels,
+            }));
+          }
+        }
       } catch {
-        // Keep cover and synopsis readable even if episodes fail
+        // Keep cover readable even if network hiccups
       } finally {
-        if (active) setLoading(false);
+        if (active) setLoadingInitial(false);
       }
     };
-    void load();
+
+    void loadBook();
     return () => {
       active = false;
     };
   }, [comic.comicId, comic.authorId]);
 
-  useEffect(() => {
-    let active = true;
-    if (!activeEpisode || (activeEpisode.panelCount ?? 0) === 0) {
-      setPanels([]);
-      setLoadingPanels(false);
-      return;
-    }
-    const loadPanels = async () => {
-      setLoadingPanels(true);
+  // Ensure panels are loaded for any episode we approach
+  const ensureEpisodePanels = useCallback(
+    async (episode: ComicEpisode) => {
+      if ((episode.panelCount ?? 0) === 0) return;
+      if (panelsByEpisode[episode.episodeId]) return;
+      if (fetchingEpisodeIdsRef.current.has(episode.episodeId)) return;
+
+      fetchingEpisodeIdsRef.current.add(episode.episodeId);
       try {
-        const fetched = await fetchEpisodePanels(comic.comicId, activeEpisode.episodeId);
-        if (active) setPanels(fetched);
+        const fetched = await fetchEpisodePanels(comic.comicId, episode.episodeId);
+        setPanelsByEpisode((prev) => ({
+          ...prev,
+          [episode.episodeId]: fetched,
+        }));
       } catch {
-        if (active) setPanels([]);
-      } finally {
-        if (active) setLoadingPanels(false);
+        fetchingEpisodeIdsRef.current.delete(episode.episodeId);
+      }
+    },
+    [comic.comicId, panelsByEpisode],
+  );
+
+  // Flatten cover + all episodes (panels or paginated prose) + notes + end page into a real book sequence
+  const pages = useMemo<ReaderPage[]>(() => {
+    const list: ReaderPage[] = [{ kind: 'cover', key: `cover-${comic.comicId}` }];
+
+    for (const ep of episodes) {
+      const panelCount = ep.panelCount ?? 0;
+      const loadedPanels = panelsByEpisode[ep.episodeId];
+      const hasLegacyPages = ep.pageUrls.length > 0;
+      const hasBody = Boolean(ep.body && ep.body.trim().length > 0);
+
+      if (panelCount > 0) {
+        if (!loadedPanels) {
+          list.push({
+            kind: 'loading-episode',
+            key: `loading-${ep.episodeId}`,
+            episodeId: ep.episodeId,
+            episodeNumber: ep.number,
+            episodeTitle: ep.title,
+          });
+        } else if (loadedPanels.length > 0) {
+          loadedPanels.forEach((panel, idx) => {
+            list.push({
+              kind: 'panel',
+              key: `panel-${panel.panelId}`,
+              episodeId: ep.episodeId,
+              episodeNumber: ep.number,
+              episodeTitle: ep.title,
+              imageUrl: panel.imageUrl,
+              caption: panel.caption || undefined,
+              panelNumber: idx + 1,
+              panelTotal: loadedPanels.length,
+            });
+          });
+        }
+      } else if (hasLegacyPages) {
+        ep.pageUrls.forEach((url, idx) => {
+          list.push({
+            kind: 'panel',
+            key: `legacy-${ep.episodeId}-${idx}`,
+            episodeId: ep.episodeId,
+            episodeNumber: ep.number,
+            episodeTitle: ep.title,
+            imageUrl: url,
+            panelNumber: idx + 1,
+            panelTotal: ep.pageUrls.length,
+          });
+        });
+      }
+
+      if (hasBody) {
+        const textChunks = paginateStoryText(ep.body!, 640);
+        const totalWords = ep.body!.trim().split(/\s+/).filter(Boolean).length;
+        const readingMinutes = Math.max(1, Math.round(totalWords / 200));
+
+        textChunks.forEach((chunk, idx) => {
+          list.push({
+            kind: 'text',
+            key: `text-${ep.episodeId}-${idx}`,
+            episodeId: ep.episodeId,
+            episodeNumber: ep.number,
+            episodeTitle: ep.title,
+            content: chunk,
+            alignment: ep.alignment ?? 'left',
+            isFirstPageOfEpisode: idx === 0,
+            chapterPageNumber: idx + 1,
+            chapterPageTotal: textChunks.length,
+            readingMinutes,
+          });
+        });
+      }
+
+      if (ep.notes && ep.notes.trim().length > 0) {
+        list.push({
+          kind: 'note',
+          key: `note-${ep.episodeId}`,
+          episodeId: ep.episodeId,
+          episodeNumber: ep.number,
+          episodeTitle: ep.title,
+          notes: ep.notes.trim(),
+        });
+      }
+    }
+
+    list.push({ kind: 'end', key: `end-${comic.comicId}` });
+    return list;
+  }, [comic.comicId, episodes, panelsByEpisode]);
+
+  // Keep index valid if panels resolve and expand the page count
+  const safeIndex = Math.min(currentIndex, Math.max(0, pages.length - 1));
+  const currentPage = pages[safeIndex];
+
+  // Prefetch panels for current & next episode as reader flips through
+  useEffect(() => {
+    const activeEpId = currentPage?.episodeId;
+    if (activeEpId) {
+      const epIdx = episodes.findIndex((e) => e.episodeId === activeEpId);
+      if (epIdx >= 0) {
+        void ensureEpisodePanels(episodes[epIdx]);
+        if (episodes[epIdx + 1]) void ensureEpisodePanels(episodes[epIdx + 1]);
+      }
+    } else if (safeIndex === 0 && episodes[0]) {
+      void ensureEpisodePanels(episodes[0]);
+    }
+  }, [safeIndex, currentPage, episodes, ensureEpisodePanels]);
+
+  // Preload upcoming panel images in memory for buttery paper flips
+  useEffect(() => {
+    for (let offset = 1; offset <= 2; offset += 1) {
+      const next = pages[safeIndex + offset];
+      if (next?.kind === 'panel') {
+        const img = new Image();
+        img.src = next.imageUrl;
+      }
+    }
+  }, [safeIndex, pages]);
+
+  // Cleanup animation timer on unmount
+  useEffect(() => {
+    return () => {
+      if (flipTimerRef.current !== null) {
+        window.clearTimeout(flipTimerRef.current);
       }
     };
-    void loadPanels();
-    return () => {
-      active = false;
+  }, []);
+
+  const turnToPage = useCallback(
+    (targetIndex: number) => {
+      if (flip) return;
+      const clamped = Math.max(0, Math.min(pages.length - 1, targetIndex));
+      if (clamped === safeIndex) return;
+
+      dismissSwipeHint();
+      setShowShareSheet(false);
+
+      const direction: 'forward' | 'backward' = clamped > safeIndex ? 'forward' : 'backward';
+      setFlip({ direction, fromIndex: safeIndex, toIndex: clamped });
+      setDragDeltaX(0);
+      setIsDragging(false);
+
+      if (flipTimerRef.current !== null) {
+        window.clearTimeout(flipTimerRef.current);
+      }
+      flipTimerRef.current = window.setTimeout(() => {
+        setCurrentIndex(clamped);
+        setFlip(null);
+        flipTimerRef.current = null;
+      }, FLIP_DURATION_MS);
+    },
+    [flip, pages.length, safeIndex, dismissSwipeHint],
+  );
+
+  // Keyboard navigation for desktop readers
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (showChaptersSheet || showShareSheet) {
+        if (e.key === 'Escape') {
+          setShowChaptersSheet(false);
+          setShowShareSheet(false);
+        }
+        return;
+      }
+      if (e.key === 'ArrowRight' || e.key === 'PageDown') {
+        e.preventDefault();
+        turnToPage(safeIndex + 1);
+      } else if (e.key === 'ArrowLeft' || e.key === 'PageUp') {
+        e.preventDefault();
+        turnToPage(safeIndex - 1);
+      } else if (e.key === 'Escape') {
+        setShowHud((prev) => !prev);
+      }
     };
-  }, [comic.comicId, activeEpisode]);
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [safeIndex, turnToPage, showChaptersSheet, showShareSheet]);
 
-  if (activeEpisode) {
-    const idx = episodes.findIndex((ep) => ep.episodeId === activeEpisode.episodeId);
-    const nextEpisode = idx >= 0 ? episodes[idx + 1] : undefined;
-    const hasPanels = panels.length > 0;
-    const hasLegacyPages = activeEpisode.pageUrls.length > 0;
-    const hasBody = Boolean(activeEpisode.body && activeEpisode.body.trim().length > 0);
-    const wordCount = hasBody
-      ? activeEpisode.body!.trim().split(/\s+/).filter(Boolean).length
-      : 0;
-    const readingMinutes = Math.max(1, Math.round(wordCount / 200));
+  const jumpToEpisode = (episode: ComicEpisode) => {
+    void ensureEpisodePanels(episode);
+    const idx = pages.findIndex((p) => p.episodeId === episode.episodeId);
+    setShowChaptersSheet(false);
+    setShowHud(false);
+    if (idx >= 0) {
+      setCurrentIndex(idx);
+      setFlip(null);
+    }
+  };
 
+  // Interactive pointer / touch swipe handling + single-tap HUD toggle
+  const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (flip || showChaptersSheet || showShareSheet) return;
+    if ((e.target as HTMLElement).closest('[data-reader-control="true"]')) return;
+    pointerStartRef.current = { x: e.clientX, y: e.clientY, time: Date.now() };
+    setIsDragging(true);
+  };
+
+  const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!pointerStartRef.current || flip) return;
+    const dx = e.clientX - pointerStartRef.current.x;
+    const dy = e.clientY - pointerStartRef.current.y;
+    if (Math.abs(dx) > 8 && Math.abs(dx) > Math.abs(dy)) {
+      if (showSwipeHint) dismissSwipeHint();
+      // Gentle real-time paper curl feedback while dragging
+      const bounded = Math.max(-180, Math.min(180, dx));
+      setDragDeltaX(bounded);
+    }
+  };
+
+  const handlePointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
+    const start = pointerStartRef.current;
+    pointerStartRef.current = null;
+    setIsDragging(false);
+
+    if (!start || flip) {
+      setDragDeltaX(0);
+      return;
+    }
+
+    const dx = e.clientX - start.x;
+    const dy = e.clientY - start.y;
+    const moved = Math.hypot(dx, dy);
+
+    // Horizontal swipe -> realistic paper page turn
+    if (Math.abs(dx) >= 42 && Math.abs(dx) > Math.abs(dy)) {
+      if (dx < 0) {
+        // Right to left -> Next page
+        turnToPage(safeIndex + 1);
+      } else {
+        // Left to right -> Previous page
+        turnToPage(safeIndex - 1);
+      }
+      return;
+    }
+
+    setDragDeltaX(0);
+
+    // Single tap -> toggle floating buttons (favoritos, seguir, volver al inicio, capítulos)
+    if (moved < 12) {
+      if (showSwipeHint) {
+        dismissSwipeHint();
+        return;
+      }
+      setShowShareSheet(false);
+      setShowHud((prev) => !prev);
+    }
+  };
+
+  const handlePointerCancel = () => {
+    pointerStartRef.current = null;
+    setIsDragging(false);
+    setDragDeltaX(0);
+  };
+
+  const renderPageContent = (page: ReaderPage) => {
+    if (page.kind === 'cover') {
+      return (
+        <div className="relative w-full h-full flex flex-col items-center justify-center bg-[#090B14] overflow-hidden select-none">
+          {/* Atmospheric blurred backdrop */}
+          {comic.coverUrl && (
+            <img
+              src={comic.coverUrl}
+              alt=""
+              aria-hidden="true"
+              className="absolute inset-0 w-full h-full object-cover scale-110 blur-2xl opacity-35"
+            />
+          )}
+          <div className="absolute inset-0 bg-gradient-to-t from-[#090B14] via-[#090B14]/45 to-[#090B14]/65" />
+
+          {/* Crisp centered 9:16 cover art */}
+          <div className="relative z-10 flex flex-col items-center justify-center w-full h-full px-6 py-10 max-w-md mx-auto">
+            <div className="w-[68%] max-w-[260px] aspect-[9/16] rounded-xl overflow-hidden shadow-[0_24px_60px_rgba(0,0,0,0.8)] ring-1 ring-[#F4C96B]/30 mb-6 bg-[#111526]">
+              <CoverArtwork
+                src={comic.coverUrl}
+                alt={`Portada de ${comic.title}`}
+                title={comic.title}
+                author={comic.authorName}
+                genre={comic.genre}
+              />
+            </div>
+
+            <p className="text-[11px] uppercase tracking-[0.18em] text-[#F4C96B] font-medium mb-1.5 text-center">
+              {comic.genre} · {comic.format === 'text' ? 'Solo texto' : 'ComicArt'}
+            </p>
+            <h1 className="font-display text-2xl sm:text-3xl font-extrabold text-[#F9F4E8] text-center text-balance leading-tight drop-shadow mb-1.5">
+              {comic.title}
+            </h1>
+            <p className="text-sm text-[#D4DAEE] text-center mb-3">
+              Por <span className="font-semibold text-[#F9F4E8]">{comic.authorName}</span>
+            </p>
+            <p className="text-xs text-[#C9CFE6] text-center line-clamp-3 max-w-xs leading-relaxed">
+              {comic.synopsis}
+            </p>
+
+            <p className="mt-6 text-[11px] tracking-[0.14em] uppercase text-[#F4C96B]/85 animate-pulse">
+              {loadingInitial
+                ? 'Abriendo libro...'
+                : episodes.length > 0
+                  ? '← Desliza para empezar'
+                  : 'Próximamente capítulo 1'}
+            </p>
+          </div>
+        </div>
+      );
+    }
+
+    if (page.kind === 'loading-episode') {
+      return (
+        <div className="w-full h-full flex flex-col items-center justify-center bg-[#0D1020] px-6 text-center select-none">
+          <BookOpen className="w-8 h-8 text-[#F4C96B] mb-3 animate-pulse" />
+          <p className="font-display text-lg font-bold text-[#F9F4E8]">
+            Capítulo {page.episodeNumber}
+          </p>
+          <p className="text-sm text-[#B0B7CF] mt-1">Cargando páginas de {page.episodeTitle}...</p>
+        </div>
+      );
+    }
+
+    if (page.kind === 'panel') {
+      return (
+        <div className="relative w-full h-full flex items-center justify-center bg-[#07080F] select-none overflow-hidden">
+          <img
+            src={page.imageUrl}
+            alt={`${comic.title} cap. ${page.episodeNumber}, panel ${page.panelNumber}`}
+            referrerPolicy="no-referrer"
+            draggable={false}
+            className="w-full h-full object-contain pointer-events-none"
+          />
+
+          {/* Subtle bottom caption if the author wrote one for this panel */}
+          {page.caption && (
+            <div
+              className={`absolute inset-x-0 bottom-0 px-5 pt-10 pb-8 bg-gradient-to-t from-black/88 via-black/55 to-transparent text-center transition-opacity duration-200 ${
+                showHud ? 'opacity-0' : 'opacity-100'
+              }`}
+            >
+              <p className="text-sm text-[#F9F4E8] leading-relaxed max-w-md mx-auto drop-shadow">
+                {page.caption}
+              </p>
+            </div>
+          )}
+
+          {/* Minimal unobtrusive page corner folio */}
+          {!showHud && (
+            <span className="absolute bottom-2.5 right-3 text-[10px] font-medium text-[#D4DAEE]/55 tabular-nums pointer-events-none">
+              {page.panelNumber}/{page.panelTotal}
+            </span>
+          )}
+        </div>
+      );
+    }
+
+    if (page.kind === 'text') {
+      return (
+        <div className="relative w-full h-full bg-[radial-gradient(ellipse_at_top,#1B2138_0%,#111526_65%,#0C0F1C_100%)] flex flex-col justify-between px-6 sm:px-10 py-8 sm:py-10 select-none overflow-hidden">
+          {/* Subtle inner book frame line */}
+          <div
+            className="pointer-events-none absolute inset-3 sm:inset-5 rounded-xl border border-[#F4C96B]/14"
+            aria-hidden="true"
+          />
+
+          <div className="relative z-10 max-w-lg w-full mx-auto flex-1 flex flex-col justify-center overflow-y-auto no-scrollbar py-2">
+            {page.isFirstPageOfEpisode && (
+              <header className="mb-6 pb-4 border-b border-[#F4C96B]/18 text-center">
+                <p className="text-[11px] uppercase tracking-[0.16em] text-[#F4C96B] mb-1.5 tabular-nums">
+                  Capítulo {page.episodeNumber} · {page.readingMinutes} min
+                </p>
+                <h2 className="font-display text-2xl sm:text-3xl font-bold text-[#F9F4E8] text-balance leading-snug">
+                  {page.episodeTitle}
+                </h2>
+              </header>
+            )}
+            <RichTextRenderer text={page.content} alignment={page.alignment} />
+          </div>
+
+          <footer className="relative z-10 max-w-lg w-full mx-auto pt-4 flex items-center justify-between text-[11px] text-[#B0B7CF]/70 tabular-nums">
+            <span className="truncate pr-3">
+              Cap. {page.episodeNumber} · {page.episodeTitle}
+            </span>
+            <span className="shrink-0">
+              {page.chapterPageNumber}/{page.chapterPageTotal}
+            </span>
+          </footer>
+        </div>
+      );
+    }
+
+    if (page.kind === 'note') {
+      return (
+        <div className="relative w-full h-full bg-[radial-gradient(ellipse_at_top,#1B2138_0%,#111526_70%,#0C0F1C_100%)] flex flex-col items-center justify-center px-7 text-center select-none">
+          <div className="max-w-md flex flex-col items-center gap-4">
+            <span className="text-sm text-[#F4C96B]" aria-hidden="true">
+              ✦
+            </span>
+            <p className="text-xs uppercase tracking-[0.18em] text-[#F4C96B]">Nota del autor</p>
+            <h2 className="font-display text-xl font-bold text-[#F9F4E8]">
+              Cap. {page.episodeNumber} · {page.episodeTitle}
+            </h2>
+            <p className="text-base text-[#E6E2D6] leading-relaxed whitespace-pre-wrap">
+              {page.notes}
+            </p>
+          </div>
+        </div>
+      );
+    }
+
+    // End of work page
     return (
-      <div className="min-h-[100dvh] bg-[#090B14] text-[#F9F4E8] flex flex-col">
-        <header className="sticky top-0 z-30 bg-[#090B14]/92 backdrop-blur-md border-b border-[#F4C96B]/18">
-          <div className="max-w-3xl mx-auto px-4 h-14 flex items-center justify-between gap-3">
+      <div className="relative w-full h-full bg-[radial-gradient(ellipse_at_center,#171D33_0%,#090B14_80%)] flex flex-col items-center justify-center px-6 text-center select-none">
+        <div className="max-w-sm w-full flex flex-col items-center gap-4">
+          <span className="text-lg text-[#F4C96B]" aria-hidden="true">
+            ✦
+          </span>
+          <h2 className="font-display text-2xl sm:text-3xl font-bold text-[#F9F4E8] text-balance">
+            {episodes.length === 0 ? 'Los capítulos vienen en camino' : 'Has llegado al final'}
+          </h2>
+          <p className="text-sm text-[#C9CFE6] leading-relaxed">
+            {episodes.length === 0
+              ? `Guarda "${comic.title}" en favoritos para no perderte su estreno.`
+              : `Gracias por leer "${comic.title}" de ${comic.authorName}.`}
+          </p>
+
+          <div
+            data-reader-control="true"
+            className="w-full flex flex-col gap-2.5 pt-2"
+          >
             <button
               type="button"
-              onClick={() => setActiveEpisode(null)}
-              className="min-h-[44px] -ml-2 px-2 flex items-center gap-1.5 text-sm font-medium text-[#F9F4E8] cursor-pointer whitespace-nowrap shrink-0"
+              onClick={() => onToggleFavorite(comic)}
+              className={`w-full min-h-[50px] px-5 rounded-xl text-sm font-bold flex items-center justify-center gap-2 transition-colors cursor-pointer ${
+                isFavorite
+                  ? 'bg-[#DC323C] text-white'
+                  : 'bg-[#191F36] hover:bg-[#222A46] text-[#F9F4E8]'
+              }`}
             >
-              <ArrowLeft className="w-5 h-5" />
-              <span>Capítulos</span>
+              <Heart className={`w-4 h-4 ${isFavorite ? 'fill-current' : ''}`} />
+              <span>{isFavorite ? 'En tus favoritos' : 'Añadir a favoritos'}</span>
             </button>
-            <p className="text-xs sm:text-sm font-semibold truncate text-center">
-              #{activeEpisode.number} · {activeEpisode.title}
-            </p>
-            <div className="w-16" aria-hidden="true" />
-          </div>
-        </header>
 
-        <main
-          className={`flex-1 w-full mx-auto flex flex-col pb-safe ${
-            hasBody && !hasPanels && !hasLegacyPages ? 'max-w-2xl' : 'max-w-md'
-          }`}
-        >
-          {loadingPanels && (
-            <div className="px-6 py-20 text-center text-sm text-[#B0B7CF]">
-              Cargando paneles 9:16...
-            </div>
-          )}
-
-          {!loadingPanels && hasPanels && (
-            <div className="flex flex-col w-full gap-1">
-              {panels.map((panel, panelIdx) => (
-                <figure key={panel.panelId} className="w-full flex flex-col bg-[#090B14]">
-                  <div className="w-full aspect-[9/16] bg-[#111526] overflow-hidden">
-                    <img
-                      src={panel.imageUrl}
-                      alt={`${comic.title} capítulo ${activeEpisode.number}, panel ${panelIdx + 1}`}
-                      referrerPolicy="no-referrer"
-                      className="w-full h-full object-contain bg-[#090B14]"
-                      loading="lazy"
-                    />
-                  </div>
-                  {panel.caption && (
-                    <figcaption className="px-4 py-3 text-sm text-[#EDE8D8] leading-relaxed text-center bg-[#0D1020]">
-                      {panel.caption}
-                    </figcaption>
-                  )}
-                </figure>
-              ))}
-            </div>
-          )}
-
-          {!loadingPanels && !hasPanels && hasLegacyPages && (
-            <div className="flex flex-col w-full">
-              {activeEpisode.pageUrls.map((url, pageIdx) => (
-                <div
-                  key={`${activeEpisode.episodeId}-${pageIdx}`}
-                  className="w-full aspect-[9/16] bg-[#111526] overflow-hidden"
-                >
-                  <img
-                    src={url}
-                    alt={`${comic.title} capítulo ${activeEpisode.number}, página ${pageIdx + 1}`}
-                    referrerPolicy="no-referrer"
-                    className="w-full h-full object-contain bg-[#090B14]"
-                    loading="lazy"
-                  />
-                </div>
-              ))}
-            </div>
-          )}
-
-          {hasBody && (
-            <article className="px-6 sm:px-8 py-10">
-              <header className="mb-8 pb-5 border-b border-[#F4C96B]/18 text-center">
-                <p className="text-xs text-[#F4C96B] tracking-[0.14em] uppercase mb-2 tabular-nums">
-                  Capítulo {activeEpisode.number} · {readingMinutes} min de lectura
-                </p>
-                <h1 className="font-display text-2xl sm:text-3xl font-bold text-[#F9F4E8] text-balance">
-                  {activeEpisode.title}
-                </h1>
-              </header>
-              <RichTextRenderer
-                text={activeEpisode.body!}
-                alignment={activeEpisode.alignment ?? 'left'}
-              />
-            </article>
-          )}
-
-          {activeEpisode.notes && (
-            <div className="px-5 py-8 border-t border-[#F4C96B]/12">
-              <p className="text-xs text-[#B0B7CF] mb-2">
-                {hasPanels || hasLegacyPages || hasBody
-                  ? 'Nota del autor'
-                  : 'Contenido del capítulo'}
-              </p>
-              <p className="text-base text-[#EDE8D8] leading-relaxed whitespace-pre-wrap">
-                {activeEpisode.notes}
-              </p>
-            </div>
-          )}
-
-          {!loadingPanels && !activeEpisode.notes && !hasPanels && !hasLegacyPages && !hasBody && (
-            <div className="px-6 py-20 text-center text-[#B0B7CF] text-sm">
-              Este capítulo aún no tiene contenido cargado.
-            </div>
-          )}
-
-          <div className="px-5 py-8 border-t border-[#F4C96B]/18 flex flex-col gap-3">
-            {nextEpisode ? (
-              <button
-                type="button"
-                onClick={() => {
-                  setActiveEpisode(nextEpisode);
-                  window.scrollTo({ top: 0, behavior: 'smooth' });
-                }}
-                className="w-full min-h-[52px] px-6 rounded-xl bg-[#DC323C] hover:bg-[#EE444F] text-white text-sm font-bold flex items-center justify-center gap-2 cursor-pointer"
+            {authorProfile?.socialUrl && (
+              <a
+                href={authorProfile.socialUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="w-full min-h-[48px] px-5 rounded-xl bg-[#111526] border border-[#F4C96B]/28 text-[#F4C96B] text-sm font-semibold flex items-center justify-center gap-2"
               >
-                <span>
-                  Siguiente: #{nextEpisode.number} {nextEpisode.title}
-                </span>
-                <ChevronRight className="w-4 h-4" />
-              </button>
-            ) : (
-              <button
-                type="button"
-                onClick={() => setActiveEpisode(null)}
-                className="w-full min-h-[50px] px-6 rounded-xl bg-[#191F36] hover:bg-[#222A46] text-[#F9F4E8] text-sm font-semibold cursor-pointer"
-              >
-                Volver a la ficha de la obra
-              </button>
+                <UserPlus className="w-4 h-4" />
+                <span>Seguir a {comic.authorName}</span>
+                <ExternalLink className="w-3.5 h-3.5" />
+              </a>
             )}
+
+            <button
+              type="button"
+              onClick={onGoHome}
+              className="w-full min-h-[48px] px-5 rounded-xl bg-transparent hover:bg-white/5 text-sm font-medium text-[#D4DAEE] flex items-center justify-center gap-2 cursor-pointer"
+            >
+              <Home className="w-4 h-4" />
+              <span>Volver al inicio</span>
+            </button>
           </div>
-        </main>
+        </div>
       </div>
     );
-  }
+  };
+
+  // Compute the pages displayed in the 3D paper-turn stack
+  const isFlippingForward = flip?.direction === 'forward';
+  const isFlippingBackward = flip?.direction === 'backward';
+  const topLeafPage = flip
+    ? isFlippingForward
+      ? pages[flip.fromIndex]
+      : pages[flip.toIndex]
+    : currentPage;
+  const underLeafPage = flip
+    ? isFlippingForward
+      ? pages[flip.toIndex]
+      : pages[flip.fromIndex]
+    : dragDeltaX < 0
+      ? pages[safeIndex + 1]
+      : dragDeltaX > 0
+        ? pages[safeIndex - 1]
+        : null;
+
+  // Live drag rotation angle so the page lifts smoothly under the reader's thumb
+  const dragAngleDeg =
+    !flip && isDragging && dragDeltaX !== 0
+      ? dragDeltaX < 0
+        ? Math.max(-34, dragDeltaX * 0.22)
+        : Math.min(20, dragDeltaX * 0.14)
+      : 0;
 
   return (
-    <div className="min-h-[100dvh] bg-[#090B14] text-[#F9F4E8] flex flex-col">
-      <header className="sticky top-0 z-30 bg-[#090B14]/88 backdrop-blur-md border-b border-[#F4C96B]/18">
-        <div className="max-w-3xl mx-auto px-4 sm:px-6 h-14 flex items-center justify-between gap-4">
-          <button
-            type="button"
-            onClick={onBack}
-            className="min-h-[44px] -ml-2 px-2 flex items-center gap-1.5 text-sm font-medium text-[#F9F4E8] hover:text-white cursor-pointer whitespace-nowrap shrink-0"
+    <div className="fixed inset-0 z-40 h-[100dvh] w-full bg-[#06070D] text-[#F9F4E8] overflow-hidden touch-pan-y">
+      {/* === 3D Paper Page-Turn Reading Stage === */}
+      <div
+        className="reader-stage relative w-full h-full cursor-pointer"
+        onPointerDown={handlePointerDown}
+        onPointerMove={handlePointerMove}
+        onPointerUp={handlePointerUp}
+        onPointerCancel={handlePointerCancel}
+      >
+        {/* Underlying page revealed beneath the turning sheet */}
+        {underLeafPage && (
+          <div className="absolute inset-0 w-full h-full">
+            {renderPageContent(underLeafPage)}
+            {/* Realistic cast shadow from the turning paper leaf */}
+            {flip && (
+              <div
+                aria-hidden="true"
+                className={`pointer-events-none absolute inset-0 ${
+                  isFlippingForward ? 'paper-shadow-forward' : 'paper-shadow-backward'
+                }`}
+              />
+            )}
+          </div>
+        )}
+
+        {/* Active turning paper leaf */}
+        {topLeafPage && (
+          <div
+            key={flip ? `flip-${flip.fromIndex}-${flip.toIndex}` : topLeafPage.key}
+            style={
+              !flip && dragAngleDeg !== 0
+                ? {
+                    transform: `rotateY(${dragAngleDeg}deg) translateZ(10px)`,
+                    boxShadow: '16px 0 36px rgba(0,0,0,0.55)',
+                  }
+                : undefined
+            }
+            className={`paper-leaf absolute inset-0 w-full h-full ${
+              isFlippingForward
+                ? 'paper-flip-forward'
+                : isFlippingBackward
+                  ? 'paper-flip-backward'
+                  : ''
+            }`}
           >
-            <ArrowLeft className="w-5 h-5" />
-            <span>Atrás</span>
-          </button>
-          <span className="text-xs text-[#B0B7CF] truncate">{comic.genre}</span>
+            {renderPageContent(topLeafPage)}
+
+            {/* Left book-spine crease shadow */}
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-y-0 left-0 w-6 bg-gradient-to-r from-black/55 to-transparent"
+            />
+            {/* Right paper-edge sheen when dragging or turning */}
+            {(flip || dragAngleDeg !== 0) && (
+              <div
+                aria-hidden="true"
+                className="paper-curl-highlight pointer-events-none absolute inset-0"
+              />
+            )}
+          </div>
+        )}
+      </div>
+
+      {/* === TikTok-style Right-to-Left Finger Swipe Hint === */}
+      {showSwipeHint && !loadingInitial && <SwipeHintOverlay onDismiss={dismissSwipeHint} />}
+
+      {/* === Single-Tap Floating HUD Controls === */}
+      <div
+        data-reader-control="true"
+        className={`pointer-events-none fixed inset-0 z-30 flex flex-col justify-between transition-opacity duration-200 ${
+          showHud ? 'opacity-100' : 'opacity-0'
+        }`}
+        aria-hidden={!showHud}
+      >
+        {/* Top bar: Atrás · Title/Page · Inicio */}
+        <header
+          className={`pt-safe px-3 sm:px-5 pb-4 bg-gradient-to-b from-black/88 via-black/55 to-transparent flex items-center justify-between gap-2 transition-transform duration-200 ${
+            showHud ? 'pointer-events-auto translate-y-0' : '-translate-y-4'
+          }`}
+        >
+          <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              onClick={onBack}
+              aria-label="Volver al catálogo"
+              className="min-h-[42px] px-2.5 rounded-xl bg-black/50 backdrop-blur-md text-xs sm:text-sm font-medium text-[#F9F4E8] hover:bg-black/75 inline-flex items-center gap-1.5 cursor-pointer"
+            >
+              <ArrowLeft className="w-4 h-4" />
+              <span className="hidden sm:inline">Atrás</span>
+            </button>
+            <button
+              type="button"
+              onClick={onGoHome}
+              aria-label="Volver al inicio"
+              className="min-h-[42px] px-2.5 rounded-xl bg-black/50 backdrop-blur-md text-xs sm:text-sm font-medium text-[#F9F4E8] hover:bg-black/75 inline-flex items-center gap-1.5 cursor-pointer"
+            >
+              <Home className="w-4 h-4" />
+              <span>Inicio</span>
+            </button>
+          </div>
+
+          <div className="min-w-0 text-center">
+            <p className="font-display text-xs sm:text-sm font-bold text-[#F9F4E8] truncate">
+              {comic.title}
+            </p>
+            <p className="text-[11px] text-[#F4C96B] tabular-nums">
+              Pág. {safeIndex + 1} / {pages.length}
+            </p>
+          </div>
+
+          <div className="w-[72px] sm:w-[116px] shrink-0" aria-hidden="true" />
+        </header>
+
+        {/* Right-side vertical TikTok-style Action Rail */}
+        <aside
+          className={`self-end mr-3 sm:mr-5 my-auto flex flex-col items-center gap-4 transition-transform duration-200 ${
+            showHud ? 'pointer-events-auto translate-x-0' : 'translate-x-6'
+          }`}
+        >
           <button
             type="button"
             onClick={() => onToggleFavorite(comic)}
-            aria-label={isFavorite ? 'Quitar de favoritos' : 'Guardar en favoritos'}
-            className={`min-h-[40px] min-w-[40px] flex items-center justify-center rounded-full transition-colors cursor-pointer shrink-0 ${
-              isFavorite
-                ? 'bg-[#DC323C] text-white'
-                : 'bg-[#111526] text-[#F9F4E8] hover:bg-[#191F36]'
-            }`}
+            aria-label={isFavorite ? 'Quitar de favoritos' : 'Añadir a favoritos'}
+            className="flex flex-col items-center gap-1 cursor-pointer group"
           >
-            <Heart className={`w-4 h-4 ${isFavorite ? 'fill-current' : ''}`} />
+            <span
+              className={`w-12 h-12 rounded-full backdrop-blur-md flex items-center justify-center transition-colors shadow-lg ${
+                isFavorite
+                  ? 'bg-[#DC323C] text-white'
+                  : 'bg-black/55 text-[#F9F4E8] group-hover:bg-black/80'
+              }`}
+            >
+              <Heart className={`w-5 h-5 ${isFavorite ? 'fill-current' : ''}`} />
+            </span>
+            <span className="text-[11px] font-medium text-[#F9F4E8] drop-shadow">
+              {isFavorite ? 'Favorito' : 'Guardar'}
+            </span>
           </button>
-        </div>
-      </header>
 
-      <main className="flex-1 max-w-3xl w-full mx-auto px-4 sm:px-6 py-6 pb-safe flex flex-col gap-8">
-        <section className="flex flex-col sm:flex-row gap-5 sm:gap-7">
-          <div className="w-40 sm:w-44 mx-auto sm:mx-0 aspect-[9/16] rounded-2xl overflow-hidden bg-[#111526] ring-1 ring-[#F4C96B]/22 shrink-0 shadow-2xl shadow-black/60">
-            <CoverArtwork
-              src={comic.coverUrl}
-              alt={`Portada de ${comic.title}`}
-              title={comic.title}
-              author={comic.authorName}
-              genre={comic.genre}
-            />
-          </div>
+          {authorProfile?.socialUrl ? (
+            <a
+              href={authorProfile.socialUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="flex flex-col items-center gap-1 group"
+            >
+              <span className="w-12 h-12 rounded-full bg-black/55 backdrop-blur-md text-[#F4C96B] group-hover:bg-black/80 flex items-center justify-center shadow-lg">
+                <UserPlus className="w-5 h-5" />
+              </span>
+              <span className="text-[11px] font-medium text-[#F9F4E8] drop-shadow">Seguir</span>
+            </a>
+          ) : (
+            <button
+              type="button"
+              onClick={() => setShowChaptersSheet(true)}
+              className="flex flex-col items-center gap-1 cursor-pointer group"
+            >
+              <span className="w-12 h-12 rounded-full bg-black/55 backdrop-blur-md text-[#F4C96B] group-hover:bg-black/80 flex items-center justify-center shadow-lg">
+                <UserPlus className="w-5 h-5" />
+              </span>
+              <span className="text-[11px] font-medium text-[#F9F4E8] drop-shadow">Autor</span>
+            </button>
+          )}
 
-          <div className="flex-1 flex flex-col justify-center gap-3 text-center sm:text-left">
-            <p className="text-xs text-[#B0B7CF] tabular-nums">
-              {comic.genre} · {comic.format === 'text' ? 'Solo texto' : 'ComicArt · 9:16'} ·{' '}
-              {comic.episodeCount} {comic.episodeCount === 1 ? 'capítulo' : 'capítulos'}
-            </p>
-            <h1 className="font-display text-3xl sm:text-4xl font-extrabold tracking-tight leading-tight text-balance">
-              {comic.title}
-            </h1>
-            <p className="text-sm text-[#D4DAEE]">
-              Por <span className="font-semibold text-[#F9F4E8]">{comic.authorName}</span>{' '}
-              <span className="text-[#B0B7CF]">@{comic.authorHandle}</span>
-            </p>
-            <p className="text-sm text-[#C9CFE6] leading-relaxed">{comic.synopsis}</p>
+          <button
+            type="button"
+            onClick={() => setShowShareSheet((prev) => !prev)}
+            className="flex flex-col items-center gap-1 cursor-pointer group"
+          >
+            <span className="w-12 h-12 rounded-full bg-black/55 backdrop-blur-md text-[#F9F4E8] group-hover:bg-black/80 flex items-center justify-center shadow-lg">
+              <Share2 className="w-5 h-5" />
+            </span>
+            <span className="text-[11px] font-medium text-[#F9F4E8] drop-shadow">Compartir</span>
+          </button>
 
-            <div className="flex flex-wrap items-center justify-center sm:justify-start gap-2.5 pt-1">
+          <button
+            type="button"
+            onClick={() => setShowChaptersSheet(true)}
+            className="flex flex-col items-center gap-1 cursor-pointer group"
+          >
+            <span className="w-12 h-12 rounded-full bg-black/55 backdrop-blur-md text-[#F9F4E8] group-hover:bg-black/80 flex items-center justify-center shadow-lg">
+              <List className="w-5 h-5" />
+            </span>
+            <span className="text-[11px] font-medium text-[#F9F4E8] drop-shadow">Capítulos</span>
+          </button>
+        </aside>
+
+        {/* Bottom scrubber + author info */}
+        <footer
+          className={`pb-safe px-4 sm:px-6 pt-8 bg-gradient-to-t from-black/90 via-black/60 to-transparent flex flex-col gap-3 transition-transform duration-200 ${
+            showHud ? 'pointer-events-auto translate-y-0' : 'translate-y-6'
+          }`}
+        >
+          <div className="flex items-end justify-between gap-3">
+            <div className="min-w-0">
+              <p className="text-xs font-semibold text-[#F4C96B] truncate">
+                @{comic.authorHandle} · {comic.authorName}
+              </p>
+              <p className="text-xs text-[#D4DAEE] truncate">
+                {currentPage?.kind === 'panel' ||
+                currentPage?.kind === 'text' ||
+                currentPage?.kind === 'note'
+                  ? `Capítulo ${currentPage.episodeNumber}: ${currentPage.episodeTitle}`
+                  : currentPage?.kind === 'cover'
+                    ? 'Portada'
+                    : 'Final de lectura'}
+              </p>
+            </div>
+            <div className="flex items-center gap-1.5 shrink-0">
               <button
                 type="button"
-                onClick={() => onToggleFavorite(comic)}
-                className={`min-h-[44px] px-4 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer ${
-                  isFavorite
-                    ? 'bg-[#DC323C] text-white'
-                    : 'bg-[#191F36] hover:bg-[#222A46] text-[#F9F4E8]'
-                }`}
+                onClick={() => turnToPage(safeIndex - 1)}
+                disabled={safeIndex === 0}
+                aria-label="Página anterior"
+                className="w-10 h-10 rounded-full bg-white/10 hover:bg-white/20 disabled:opacity-30 flex items-center justify-center cursor-pointer"
               >
-                <Heart className={`w-4 h-4 ${isFavorite ? 'fill-current' : ''}`} />
-                <span>{isFavorite ? 'En favoritos' : 'Añadir a favoritos'}</span>
+                <ChevronLeft className="w-5 h-5" />
               </button>
-
-              {authorProfile?.socialUrl && (
-                <a
-                  href={authorProfile.socialUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="min-h-[44px] px-4 rounded-xl bg-[#111526] hover:bg-[#191F36] text-xs font-medium text-[#DC323C] inline-flex items-center gap-1.5"
-                >
-                  <span>Seguir autor</span>
-                  <ExternalLink className="w-3.5 h-3.5" />
-                </a>
-              )}
-            </div>
-
-            <div className="pt-3">
-              <SocialShareBar
-                title={comic.title}
-                text={`Mira "${comic.title}" de ${comic.authorName} en VersoBorn`}
-              />
+              <button
+                type="button"
+                onClick={() => turnToPage(safeIndex + 1)}
+                disabled={safeIndex >= pages.length - 1}
+                aria-label="Página siguiente"
+                className="w-10 h-10 rounded-full bg-[#DC323C] hover:bg-[#EE444F] disabled:opacity-30 flex items-center justify-center cursor-pointer"
+              >
+                <ChevronRight className="w-5 h-5" />
+              </button>
             </div>
           </div>
-        </section>
 
-        <section className="flex flex-col gap-3">
-          <h2 className="font-display text-lg font-bold border-b border-[#F4C96B]/18 pb-2">
-            Capítulos
-          </h2>
-          {loading ? (
-            <p className="text-sm text-[#B0B7CF] py-4">Cargando capítulos...</p>
-          ) : episodes.length === 0 ? (
-            <p className="text-sm text-[#B0B7CF] py-6">
-              El autor todavía está preparando el primer capítulo.
-            </p>
-          ) : (
-            <div className="divide-y divide-[#F4C96B]/15">
-              {episodes.map((ep) => (
-                <button
-                  key={ep.episodeId}
-                  type="button"
-                  onClick={() => {
-                    setActiveEpisode(ep);
-                    window.scrollTo({ top: 0, behavior: 'smooth' });
-                  }}
-                  className="w-full min-h-[60px] py-3 flex items-center justify-between gap-4 text-left hover:bg-white/[0.03] px-2 -mx-2 rounded-lg transition-colors cursor-pointer"
-                >
-                  <div className="min-w-0">
-                    <p className="text-sm sm:text-base font-semibold text-[#F9F4E8] truncate">
-                      <span className="text-[#B0B7CF] tabular-nums mr-2.5">#{ep.number}</span>
-                      {ep.title}
-                    </p>
-                    <p className="text-xs text-[#B0B7CF] tabular-nums">
-                      {(ep.panelCount ?? 0) > 0
-                        ? `${ep.panelCount} ${ep.panelCount === 1 ? 'panel 9:16' : 'paneles 9:16'}`
-                        : ep.pageUrls.length > 0
-                          ? `${ep.pageUrls.length} ${ep.pageUrls.length === 1 ? 'página 9:16' : 'páginas 9:16'}`
-                          : ep.body
-                            ? 'Capítulo de texto'
-                            : 'Lectura'}
-                    </p>
-                  </div>
-                  <ChevronRight className="w-5 h-5 text-[#B0B7CF] shrink-0" />
-                </button>
-              ))}
+          {pages.length > 1 && (
+            <div className="flex items-center gap-3">
+              <span className="text-[11px] text-[#D4DAEE] tabular-nums w-7 text-right">
+                {safeIndex + 1}
+              </span>
+              <input
+                type="range"
+                min={0}
+                max={pages.length - 1}
+                value={safeIndex}
+                onChange={(e) => {
+                  const nextIdx = Number(e.target.value);
+                  setCurrentIndex(nextIdx);
+                  setFlip(null);
+                }}
+                aria-label="Ir a página"
+                className="flex-1 accent-[#F4C96B] h-1.5 bg-white/20 rounded-lg cursor-pointer"
+              />
+              <span className="text-[11px] text-[#D4DAEE] tabular-nums w-7">{pages.length}</span>
             </div>
           )}
-        </section>
-      </main>
+        </footer>
+      </div>
+
+      {/* === Share Sheet Overlay === */}
+      {showShareSheet && (
+        <div
+          data-reader-control="true"
+          className="fixed inset-x-0 bottom-24 z-50 px-4 flex justify-center"
+        >
+          <div className="w-full max-w-sm rounded-2xl bg-[#111526]/95 backdrop-blur-md border border-[#F4C96B]/25 p-4 shadow-2xl flex flex-col gap-3">
+            <div className="flex items-center justify-between">
+              <p className="font-display text-sm font-bold text-[#F9F4E8]">Compartir obra</p>
+              <button
+                type="button"
+                onClick={() => setShowShareSheet(false)}
+                aria-label="Cerrar compartir"
+                className="w-8 h-8 rounded-lg text-[#B0B7CF] hover:text-white flex items-center justify-center cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <SocialShareBar
+              title={comic.title}
+              text={`Estoy leyendo "${comic.title}" de ${comic.authorName} en VersoBorn`}
+            />
+          </div>
+        </div>
+      )}
+
+      {/* === Chapters & Author Info Bottom Sheet === */}
+      {showChaptersSheet && (
+        <div
+          data-reader-control="true"
+          className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4"
+          onClick={() => setShowChaptersSheet(false)}
+        >
+          <div
+            className="w-full sm:max-w-md max-h-[82dvh] rounded-t-3xl sm:rounded-2xl bg-[#111526] border border-[#F4C96B]/22 p-5 pb-safe flex flex-col gap-4 overflow-y-auto shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="w-10 h-1 rounded-full bg-white/20 mx-auto sm:hidden" aria-hidden="true" />
+            <div className="flex items-start justify-between gap-3">
+              <div className="min-w-0">
+                <h2 className="font-display text-lg font-bold text-[#F9F4E8] truncate">
+                  {comic.title}
+                </h2>
+                <p className="text-xs text-[#B0B7CF]">
+                  Por {comic.authorName} · @{comic.authorHandle}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowChaptersSheet(false)}
+                aria-label="Cerrar capítulos"
+                className="min-h-[38px] min-w-[38px] rounded-lg text-[#B0B7CF] hover:text-white flex items-center justify-center cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <p className="text-xs text-[#C9CFE6] leading-relaxed">{comic.synopsis}</p>
+
+            {authorProfile?.socialUrl && (
+              <a
+                href={authorProfile.socialUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="min-h-[44px] px-4 rounded-xl bg-[#191F36] text-xs font-semibold text-[#F4C96B] inline-flex items-center justify-center gap-2"
+              >
+                <UserPlus className="w-4 h-4" />
+                <span>Seguir a {comic.authorName}</span>
+                <ExternalLink className="w-3.5 h-3.5" />
+              </a>
+            )}
+
+            <div className="border-t border-[#F4C96B]/18 pt-3 flex flex-col gap-1">
+              <button
+                type="button"
+                onClick={() => {
+                  setShowChaptersSheet(false);
+                  setShowHud(false);
+                  setCurrentIndex(0);
+                  setFlip(null);
+                }}
+                className={`w-full min-h-[46px] px-3 rounded-xl text-left text-sm font-medium flex items-center justify-between cursor-pointer ${
+                  safeIndex === 0
+                    ? 'bg-[#DC323C]/18 text-[#F9F4E8]'
+                    : 'hover:bg-white/5 text-[#D4DAEE]'
+                }`}
+              >
+                <span>Portada</span>
+                <ChevronRight className="w-4 h-4 opacity-60" />
+              </button>
+
+              {episodes.map((ep) => {
+                const isActive = currentPage?.episodeId === ep.episodeId;
+                return (
+                  <button
+                    key={ep.episodeId}
+                    type="button"
+                    onClick={() => jumpToEpisode(ep)}
+                    className={`w-full min-h-[52px] px-3 rounded-xl text-left flex items-center justify-between gap-3 cursor-pointer ${
+                      isActive
+                        ? 'bg-[#DC323C]/18 text-[#F9F4E8]'
+                        : 'hover:bg-white/5 text-[#D4DAEE]'
+                    }`}
+                  >
+                    <div className="min-w-0">
+                      <p className="text-sm font-semibold truncate">
+                        <span className="text-[#F4C96B] tabular-nums mr-2">#{ep.number}</span>
+                        {ep.title}
+                      </p>
+                      <p className="text-[11px] text-[#B0B7CF] tabular-nums">
+                        {(ep.panelCount ?? 0) > 0
+                          ? `${ep.panelCount} paneles 9:16`
+                          : ep.pageUrls.length > 0
+                            ? `${ep.pageUrls.length} páginas`
+                            : ep.body
+                              ? 'Capítulo de texto'
+                              : 'Lectura'}
+                      </p>
+                    </div>
+                    <ChevronRight className="w-4 h-4 opacity-60 shrink-0" />
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

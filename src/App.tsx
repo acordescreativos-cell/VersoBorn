@@ -229,6 +229,7 @@ function AppShell() {
         <ComicReaderView
           comic={selectedComic}
           onBack={() => navigate(readerReturnView)}
+          onGoHome={() => navigate('home')}
           isFavorite={favoriteIds.has(selectedComic.comicId)}
           onToggleFavorite={(comic) => void handleToggleFavorite(comic)}
         />

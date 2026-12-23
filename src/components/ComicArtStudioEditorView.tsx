@@ -39,6 +39,7 @@ export function ComicArtStudioEditorView({
   const [episodeNotes, setEpisodeNotes] = useState('');
 
   const [uploading, setUploading] = useState(false);
+  const [uploadProgress, setUploadProgress] = useState<{ done: number; total: number } | null>(null);
   const [saving, setSaving] = useState(false);
   const [isDragging, setIsDragging] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -62,21 +63,27 @@ export function ComicArtStudioEditorView({
     setUploadNotice(null);
     setUploading(true);
 
+    const toProcess = files.slice(0, remaining);
+    const skippedCount = files.length - toProcess.length;
+    setUploadProgress({ done: 0, total: toProcess.length });
+
     const added: DraftPanelItem[] = [];
     let croppedCount = 0;
 
     try {
-      for (const file of files.slice(0, remaining)) {
+      for (let i = 0; i < toProcess.length; i += 1) {
+        const file = toProcess[i];
         const result = await compressPanel9x16File(file);
         if (!result.isNearNineBySixteen) croppedCount += 1;
         added.push({
-          localId: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+          localId: `${Date.now()}-${i}-${Math.random().toString(36).slice(2, 8)}`,
           imageUrl: result.dataUrl,
           caption: '',
           originalWidth: result.originalWidth,
           originalHeight: result.originalHeight,
           isNearNineBySixteen: result.isNearNineBySixteen,
         });
+        setUploadProgress({ done: i + 1, total: toProcess.length });
       }
 
       if (added.length > 0) {
@@ -85,13 +92,29 @@ export function ComicArtStudioEditorView({
           setSelectedIndex(prev.length);
           return next;
         });
+        const notices: string[] = [];
         if (croppedCount > 0) {
-          setUploadNotice(
+          notices.push(
             `${croppedCount} ${croppedCount === 1 ? 'imagen se ajustó' : 'imágenes se ajustaron'} al encuadre vertical 9:16 para celular.`,
           );
         }
+        if (skippedCount > 0) {
+          notices.push(
+            `Solo se agregaron ${added.length} imágenes para respetar el límite de ${LIMITS.maxPanelsPerEpisode} paneles por capítulo.`,
+          );
+        }
+        if (notices.length > 0) {
+          setUploadNotice(notices.join(' '));
+        }
       }
     } catch (err) {
+      if (added.length > 0) {
+        setPanels((prev) => {
+          const next = [...prev, ...added];
+          setSelectedIndex(prev.length);
+          return next;
+        });
+      }
       setErrorMsg(
         err instanceof Error
           ? err.message
@@ -99,6 +122,7 @@ export function ComicArtStudioEditorView({
       );
     } finally {
       setUploading(false);
+      setUploadProgress(null);
       if (fileInputRef.current) fileInputRef.current.value = '';
     }
   };
@@ -249,7 +273,7 @@ export function ComicArtStudioEditorView({
                   <img
                     src={activePanel.imageUrl}
                     alt={`Panel ${selectedIndex + 1}`}
-                    className="w-full h-full object-cover"
+                    className="w-full h-full object-contain bg-[#06070D]"
                   />
                   {/* Minimal top overlay */}
                   <div className="absolute top-3 left-3 right-3 flex items-center justify-between text-[11px] font-medium text-[#F9F4E8] drop-shadow">
@@ -396,10 +420,14 @@ export function ComicArtStudioEditorView({
                   type="button"
                   onClick={() => fileInputRef.current?.click()}
                   disabled={uploading || panels.length >= LIMITS.maxPanelsPerEpisode}
-                  className="min-h-[40px] px-3.5 rounded-xl bg-[#191F36] hover:bg-[#222A46] disabled:opacity-45 text-xs font-semibold text-[#F4C96B] inline-flex items-center gap-1.5 cursor-pointer shrink-0 whitespace-nowrap"
+                  className="min-h-[40px] px-3.5 rounded-xl bg-[#191F36] hover:bg-[#222A46] disabled:opacity-45 text-xs font-semibold text-[#F4C96B] inline-flex items-center gap-1.5 cursor-pointer shrink-0 whitespace-nowrap tabular-nums"
                 >
                   <ImagePlus className="w-4 h-4" />
-                  <span>{uploading ? 'Subiendo...' : 'Añadir'}</span>
+                  <span>
+                    {uploading && uploadProgress
+                      ? `${uploadProgress.done}/${uploadProgress.total}...`
+                      : 'Añadir'}
+                  </span>
                 </button>
               </div>
 

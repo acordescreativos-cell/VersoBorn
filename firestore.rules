@@ -229,7 +229,7 @@ service cloud.firestore {
         && data.notes is string && data.notes.size() <= 1500
         && (!('body' in data) || (data.body is string && data.body.size() <= 12000))
         && (!('alignment' in data) || isValidAlignment(data.alignment))
-        && (!('panelCount' in data) || (data.panelCount is int && data.panelCount >= 0 && data.panelCount <= 15))
+        && (!('panelCount' in data) || (data.panelCount is int && data.panelCount >= 0 && data.panelCount <= 100))
         && data.pageUrls is list
         && data.pageUrls.size() <= 10
         && (data.pageUrls.size() == 0 || (
@@ -272,7 +272,7 @@ service cloud.firestore {
         && isValidId(data.comicId)
         && data.authorId == request.auth.uid
         && isValidId(data.authorId)
-        && data.order is int && data.order >= 1 && data.order <= 15
+        && data.order is int && data.order >= 1 && data.order <= 100
         && data.imageUrl is string && data.imageUrl.size() > 0 && isValidImageSource(data.imageUrl, 200000)
         && data.caption is string && data.caption.size() <= 200
         && data.createdAt is timestamp

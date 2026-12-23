@@ -152,7 +152,7 @@ export const LIMITS = {
   coverUrlMax: 200000,
   panelImageMax: 200000,
   panelCaptionMax: 200,
-  maxPanelsPerEpisode: 15,
+  maxPanelsPerEpisode: 100,
   episodeBodyMax: 12000,
   episodePageUrlMax: 500,
   languageMin: 2,
