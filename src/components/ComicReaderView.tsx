@@ -83,14 +83,32 @@ type ReaderPage =
       episodeId?: undefined;
     };
 
-interface FlipState {
+/**
+ * Interactive paper curl state.
+ * `curl` goes strictly from 0 (page flat on screen) -> 1 (page completely peeled off left).
+ * - Turning forward (right -> left): frontIdx = currentIndex, underIdx = currentIndex + 1, curl 0 -> 1
+ * - Turning backward (left -> right): frontIdx = currentIndex - 1, underIdx = currentIndex, curl 1 -> 0
+ */
+interface ActiveCurl {
   direction: 'forward' | 'backward';
-  fromIndex: number;
-  toIndex: number;
+  frontIdx: number;
+  underIdx: number;
+  targetIdx: number;
+  /** 0 = front page completely covers screen; 1 = front page completely peeled off to the left */
+  curl: number;
+  /** Normalized vertical grab point (0 = top, 0.5 = center, 1 = bottom) */
+  grabY: number;
 }
 
 const SWIPE_HINT_STORAGE_KEY = 'vb_reader_swipe_hint_seen_v1';
-const FLIP_DURATION_MS = 620;
+
+function easeOutCubic(t: number): number {
+  return 1 - Math.pow(1 - t, 3);
+}
+
+function clamp(v: number, min: number, max: number): number {
+  return Math.max(min, Math.min(max, v));
+}
 
 export function ComicReaderView({
   comic,
@@ -105,9 +123,11 @@ export function ComicReaderView({
   const [loadingInitial, setLoadingInitial] = useState(true);
 
   const [currentIndex, setCurrentIndex] = useState(0);
-  const [flip, setFlip] = useState<FlipState | null>(null);
-  const [dragDeltaX, setDragDeltaX] = useState(0);
-  const [isDragging, setIsDragging] = useState(false);
+  const [activeCurl, setActiveCurl] = useState<ActiveCurl | null>(null);
+  const [stageSize, setStageSize] = useState<{ w: number; h: number }>({
+    w: typeof window !== 'undefined' ? window.innerWidth : 390,
+    h: typeof window !== 'undefined' ? window.innerHeight : 844,
+  });
 
   // Single-tap floating HUD controls
   const [showHud, setShowHud] = useState(false);
@@ -123,9 +143,59 @@ export function ComicReaderView({
     }
   });
 
-  const pointerStartRef = useRef<{ x: number; y: number; time: number } | null>(null);
-  const flipTimerRef = useRef<number | null>(null);
+  const stageRef = useRef<HTMLDivElement | null>(null);
+  const activeCurlRef = useRef<ActiveCurl | null>(null);
+  const rafRef = useRef<number | null>(null);
   const fetchingEpisodeIdsRef = useRef<Set<string>>(new Set());
+
+  const dragRef = useRef<{
+    pointerId: number;
+    startX: number;
+    startY: number;
+    lastX: number;
+    lastTime: number;
+    velocityX: number;
+    grabY: number;
+    lockedAxis: 'none' | 'x' | 'y';
+    direction: 'forward' | 'backward' | null;
+  } | null>(null);
+
+  const setCurlSync = useCallback((next: ActiveCurl | null) => {
+    activeCurlRef.current = next;
+    setActiveCurl(next);
+  }, []);
+
+  const cancelAnimation = useCallback(() => {
+    if (rafRef.current !== null) {
+      window.cancelAnimationFrame(rafRef.current);
+      rafRef.current = null;
+    }
+  }, []);
+
+  // Keep stage dimensions accurate for crisp pixel-exact paper curl polygons
+  useEffect(() => {
+    const updateSize = () => {
+      if (stageRef.current) {
+        const rect = stageRef.current.getBoundingClientRect();
+        if (rect.width > 0 && rect.height > 0) {
+          setStageSize({ w: rect.width, h: rect.height });
+        }
+      } else {
+        setStageSize({ w: window.innerWidth, h: window.innerHeight });
+      }
+    };
+    updateSize();
+    window.addEventListener('resize', updateSize);
+    window.addEventListener('orientationchange', updateSize);
+    return () => {
+      window.removeEventListener('resize', updateSize);
+      window.removeEventListener('orientationchange', updateSize);
+    };
+  }, []);
+
+  useEffect(() => {
+    return () => cancelAnimation();
+  }, [cancelAnimation]);
 
   const dismissSwipeHint = useCallback(() => {
     setShowSwipeHint(false);
@@ -136,20 +206,18 @@ export function ComicReaderView({
     }
   }, []);
 
-  // Auto-dismiss hint gently after 6 seconds if user hasn't interacted yet
   useEffect(() => {
     if (!showSwipeHint) return;
-    const t = window.setTimeout(() => {
-      dismissSwipeHint();
-    }, 6000);
+    const t = window.setTimeout(() => dismissSwipeHint(), 6000);
     return () => window.clearTimeout(t);
   }, [showSwipeHint, dismissSwipeHint]);
 
   // Reset book state whenever the selected work changes
   useEffect(() => {
     let active = true;
+    cancelAnimation();
+    setCurlSync(null);
     setCurrentIndex(0);
-    setFlip(null);
     setShowHud(false);
     setShowChaptersSheet(false);
     setShowShareSheet(false);
@@ -167,7 +235,6 @@ export function ComicReaderView({
         setEpisodes(eps);
         setAuthorProfile(author);
 
-        // Immediately load the first episode's panels so turning from Cover -> Page 1 is instant
         const firstEp = eps[0];
         if (firstEp && (firstEp.panelCount ?? 0) > 0) {
           fetchingEpisodeIdsRef.current.add(firstEp.episodeId);
@@ -192,9 +259,8 @@ export function ComicReaderView({
     return () => {
       active = false;
     };
-  }, [comic.comicId, comic.authorId]);
+  }, [comic.comicId, comic.authorId, cancelAnimation, setCurlSync]);
 
-  // Ensure panels are loaded for any episode we approach
   const ensureEpisodePanels = useCallback(
     async (episode: ComicEpisode) => {
       if ((episode.panelCount ?? 0) === 0) return;
@@ -215,7 +281,6 @@ export function ComicReaderView({
     [comic.comicId, panelsByEpisode],
   );
 
-  // Flatten cover + all episodes (panels or paginated prose) + notes + end page into a real book sequence
   const pages = useMemo<ReaderPage[]>(() => {
     const list: ReaderPage[] = [{ kind: 'cover', key: `cover-${comic.comicId}` }];
 
@@ -302,11 +367,9 @@ export function ComicReaderView({
     return list;
   }, [comic.comicId, episodes, panelsByEpisode]);
 
-  // Keep index valid if panels resolve and expand the page count
   const safeIndex = Math.min(currentIndex, Math.max(0, pages.length - 1));
   const currentPage = pages[safeIndex];
 
-  // Prefetch panels for current & next episode as reader flips through
   useEffect(() => {
     const activeEpId = currentPage?.episodeId;
     if (activeEpId) {
@@ -320,53 +383,86 @@ export function ComicReaderView({
     }
   }, [safeIndex, currentPage, episodes, ensureEpisodePanels]);
 
-  // Preload upcoming panel images in memory for buttery paper flips
+  // Preload next & previous panel images so peeling shows crisp pages with zero delay
   useEffect(() => {
-    for (let offset = 1; offset <= 2; offset += 1) {
-      const next = pages[safeIndex + offset];
-      if (next?.kind === 'panel') {
+    for (const offset of [-1, 1, 2]) {
+      const p = pages[safeIndex + offset];
+      if (p?.kind === 'panel') {
         const img = new Image();
-        img.src = next.imageUrl;
+        img.src = p.imageUrl;
       }
     }
   }, [safeIndex, pages]);
 
-  // Cleanup animation timer on unmount
-  useEffect(() => {
-    return () => {
-      if (flipTimerRef.current !== null) {
-        window.clearTimeout(flipTimerRef.current);
-      }
-    };
-  }, []);
+  /**
+   * Gently settles the active paper sheet from its current curl fraction to `endCurl`
+   * using requestAnimationFrame ease-out (proportional duration so releasing at 80% finishes quickly & softly).
+   */
+  const animateCurlTo = useCallback(
+    (curlState: ActiveCurl, endCurl: number, commitIndex: number | null) => {
+      cancelAnimation();
+      const startCurl = curlState.curl;
+      const dist = Math.abs(endCurl - startCurl);
+      const duration = Math.max(180, Math.min(620, dist * 580));
+      const startTime = performance.now();
 
-  const turnToPage = useCallback(
-    (targetIndex: number) => {
-      if (flip) return;
-      const clamped = Math.max(0, Math.min(pages.length - 1, targetIndex));
-      if (clamped === safeIndex) return;
+      const tick = (now: number) => {
+        const elapsed = now - startTime;
+        const t = clamp(elapsed / duration, 0, 1);
+        const eased = easeOutCubic(t);
+        const nextCurlVal = startCurl + (endCurl - startCurl) * eased;
 
+        if (t >= 1) {
+          rafRef.current = null;
+          if (commitIndex !== null) {
+            setCurrentIndex(commitIndex);
+          }
+          setCurlSync(null);
+          return;
+        }
+
+        setCurlSync({ ...curlState, curl: nextCurlVal });
+        rafRef.current = window.requestAnimationFrame(tick);
+      };
+
+      rafRef.current = window.requestAnimationFrame(tick);
+    },
+    [cancelAnimation, setCurlSync],
+  );
+
+  // Triggered by arrow buttons or keyboard arrows — glides with the exact same soft paper curl
+  const turnPageWithCurl = useCallback(
+    (direction: 'forward' | 'backward') => {
+      const targetIdx = direction === 'forward' ? safeIndex + 1 : safeIndex - 1;
+      if (targetIdx < 0 || targetIdx >= pages.length) return;
       dismissSwipeHint();
       setShowShareSheet(false);
 
-      const direction: 'forward' | 'backward' = clamped > safeIndex ? 'forward' : 'backward';
-      setFlip({ direction, fromIndex: safeIndex, toIndex: clamped });
-      setDragDeltaX(0);
-      setIsDragging(false);
+      const initial: ActiveCurl =
+        direction === 'forward'
+          ? {
+              direction: 'forward',
+              frontIdx: safeIndex,
+              underIdx: targetIdx,
+              targetIdx,
+              curl: 0,
+              grabY: 0.72,
+            }
+          : {
+              direction: 'backward',
+              frontIdx: targetIdx,
+              underIdx: safeIndex,
+              targetIdx,
+              curl: 1,
+              grabY: 0.72,
+            };
 
-      if (flipTimerRef.current !== null) {
-        window.clearTimeout(flipTimerRef.current);
-      }
-      flipTimerRef.current = window.setTimeout(() => {
-        setCurrentIndex(clamped);
-        setFlip(null);
-        flipTimerRef.current = null;
-      }, FLIP_DURATION_MS);
+      setCurlSync(initial);
+      animateCurlTo(initial, direction === 'forward' ? 1 : 0, targetIdx);
     },
-    [flip, pages.length, safeIndex, dismissSwipeHint],
+    [safeIndex, pages.length, dismissSwipeHint, setCurlSync, animateCurlTo],
   );
 
-  // Keyboard navigation for desktop readers
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (showChaptersSheet || showShareSheet) {
@@ -378,110 +474,187 @@ export function ComicReaderView({
       }
       if (e.key === 'ArrowRight' || e.key === 'PageDown') {
         e.preventDefault();
-        turnToPage(safeIndex + 1);
+        turnPageWithCurl('forward');
       } else if (e.key === 'ArrowLeft' || e.key === 'PageUp') {
         e.preventDefault();
-        turnToPage(safeIndex - 1);
+        turnPageWithCurl('backward');
       } else if (e.key === 'Escape') {
         setShowHud((prev) => !prev);
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [safeIndex, turnToPage, showChaptersSheet, showShareSheet]);
+  }, [turnPageWithCurl, showChaptersSheet, showShareSheet]);
 
   const jumpToEpisode = (episode: ComicEpisode) => {
+    cancelAnimation();
+    setCurlSync(null);
     void ensureEpisodePanels(episode);
     const idx = pages.findIndex((p) => p.episodeId === episode.episodeId);
     setShowChaptersSheet(false);
     setShowHud(false);
     if (idx >= 0) {
       setCurrentIndex(idx);
-      setFlip(null);
     }
   };
 
-  // Interactive pointer / touch swipe handling + single-tap HUD toggle
+  // === 1:1 Pointer / Touch Gesture Handlers (Mouse & Finger both control the exact paper fold!) ===
   const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (flip || showChaptersSheet || showShareSheet) return;
+    if (showChaptersSheet || showShareSheet) return;
     if ((e.target as HTMLElement).closest('[data-reader-control="true"]')) return;
-    pointerStartRef.current = { x: e.clientX, y: e.clientY, time: Date.now() };
-    setIsDragging(true);
+    // Only primary mouse button on desktop
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+
+    cancelAnimation();
+    const rect = stageRef.current?.getBoundingClientRect();
+    const h = rect?.height || window.innerHeight;
+    const grabY = clamp((e.clientY - (rect?.top || 0)) / h, 0.08, 0.92);
+
+    dragRef.current = {
+      pointerId: e.pointerId,
+      startX: e.clientX,
+      startY: e.clientY,
+      lastX: e.clientX,
+      lastTime: performance.now(),
+      velocityX: 0,
+      grabY,
+      lockedAxis: 'none',
+      direction: null,
+    };
+
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {
+      // Safe ignore on browsers without capture
+    }
   };
 
   const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (!pointerStartRef.current || flip) return;
-    const dx = e.clientX - pointerStartRef.current.x;
-    const dy = e.clientY - pointerStartRef.current.y;
-    if (Math.abs(dx) > 8 && Math.abs(dx) > Math.abs(dy)) {
-      if (showSwipeHint) dismissSwipeHint();
-      // Gentle real-time paper curl feedback while dragging
-      const bounded = Math.max(-180, Math.min(180, dx));
-      setDragDeltaX(bounded);
+    const d = dragRef.current;
+    if (!d || d.pointerId !== e.pointerId) return;
+
+    const dx = e.clientX - d.startX;
+    const dy = e.clientY - d.startY;
+    const now = performance.now();
+    const dt = Math.max(1, now - d.lastTime);
+    // Smooth rolling velocity (px/ms) for natural flick feel
+    const instantVx = (e.clientX - d.lastX) / dt;
+    d.velocityX = d.velocityX * 0.55 + instantVx * 0.45;
+    d.lastX = e.clientX;
+    d.lastTime = now;
+
+    if (d.lockedAxis === 'none') {
+      if (Math.hypot(dx, dy) < 6) return;
+      if (Math.abs(dx) >= Math.abs(dy)) {
+        d.lockedAxis = 'x';
+        if (showSwipeHint) dismissSwipeHint();
+      } else {
+        d.lockedAxis = 'y';
+        return;
+      }
+    }
+
+    if (d.lockedAxis !== 'x') return;
+
+    const width = Math.max(1, stageSize.w);
+
+    // Choose direction on initial horizontal move (and gracefully prevent going out of book bounds)
+    if (!d.direction) {
+      if (dx < 0 && safeIndex < pages.length - 1) {
+        d.direction = 'forward';
+      } else if (dx > 0 && safeIndex > 0) {
+        d.direction = 'backward';
+      } else {
+        return;
+      }
+    }
+
+    if (d.direction === 'forward') {
+      const targetIdx = safeIndex + 1;
+      const progress = clamp(-dx / (width * 0.92), 0, 1);
+      setCurlSync({
+        direction: 'forward',
+        frontIdx: safeIndex,
+        underIdx: targetIdx,
+        targetIdx,
+        curl: progress,
+        grabY: d.grabY,
+      });
+    } else {
+      const targetIdx = safeIndex - 1;
+      // Moving right un-peels previous page from curl=1 down to curl=0
+      const progress = clamp(1 - dx / (width * 0.92), 0, 1);
+      setCurlSync({
+        direction: 'backward',
+        frontIdx: targetIdx,
+        underIdx: safeIndex,
+        targetIdx,
+        curl: progress,
+        grabY: d.grabY,
+      });
     }
   };
 
-  const handlePointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
-    const start = pointerStartRef.current;
-    pointerStartRef.current = null;
-    setIsDragging(false);
+  const finishDrag = (e: React.PointerEvent<HTMLDivElement>) => {
+    const d = dragRef.current;
+    dragRef.current = null;
+    if (!d || d.pointerId !== e.pointerId) return;
 
-    if (!start || flip) {
-      setDragDeltaX(0);
-      return;
+    try {
+      e.currentTarget.releasePointerCapture(e.pointerId);
+    } catch {
+      // Safe ignore
     }
 
-    const dx = e.clientX - start.x;
-    const dy = e.clientY - start.y;
-    const moved = Math.hypot(dx, dy);
+    const totalMove = Math.hypot(e.clientX - d.startX, e.clientY - d.startY);
+    const currentCurl = activeCurlRef.current;
 
-    // Horizontal swipe -> realistic paper page turn
-    if (Math.abs(dx) >= 42 && Math.abs(dx) > Math.abs(dy)) {
-      if (dx < 0) {
-        // Right to left -> Next page
-        turnToPage(safeIndex + 1);
-      } else {
-        // Left to right -> Previous page
-        turnToPage(safeIndex - 1);
-      }
-      return;
-    }
-
-    setDragDeltaX(0);
-
-    // Single tap -> toggle floating buttons (favoritos, seguir, volver al inicio, capítulos)
-    if (moved < 12) {
+    // Single tap -> toggle HUD controls
+    if (totalMove < 10 && !currentCurl) {
       if (showSwipeHint) {
         dismissSwipeHint();
         return;
       }
       setShowShareSheet(false);
       setShowHud((prev) => !prev);
+      return;
     }
-  };
 
-  const handlePointerCancel = () => {
-    pointerStartRef.current = null;
-    setIsDragging(false);
-    setDragDeltaX(0);
+    if (!currentCurl) return;
+
+    // Decide whether to complete the page turn OR softly let the paper fall back flat
+    if (currentCurl.direction === 'forward') {
+      const shouldCommit = currentCurl.curl > 0.28 || d.velocityX < -0.35;
+      if (shouldCommit) {
+        animateCurlTo(currentCurl, 1, currentCurl.targetIdx);
+      } else {
+        animateCurlTo(currentCurl, 0, null);
+      }
+    } else {
+      const shouldCommit = currentCurl.curl < 0.72 || d.velocityX > 0.35;
+      if (shouldCommit) {
+        animateCurlTo(currentCurl, 0, currentCurl.targetIdx);
+      } else {
+        animateCurlTo(currentCurl, 1, null);
+      }
+    }
   };
 
   const renderPageContent = (page: ReaderPage) => {
     if (page.kind === 'cover') {
       return (
         <div className="relative w-full h-full flex flex-col items-center justify-center bg-[#090B14] overflow-hidden select-none">
-          {/* Atmospheric blurred backdrop */}
           {comic.coverUrl && (
             <img
               src={comic.coverUrl}
               alt=""
               aria-hidden="true"
-              className="absolute inset-0 w-full h-full object-cover scale-110 blur-2xl opacity-35"
+              draggable={false}
+              className="absolute inset-0 w-full h-full object-cover scale-110 blur-2xl opacity-35 pointer-events-none"
             />
           )}
           <div className="absolute inset-0 bg-gradient-to-t from-[#090B14] via-[#090B14]/45 to-[#090B14]/65" />
 
-          {/* Crisp centered 9:16 cover art */}
           <div className="relative z-10 flex flex-col items-center justify-center w-full h-full px-6 py-10 max-w-md mx-auto">
             <div className="w-[68%] max-w-[260px] aspect-[9/16] rounded-xl overflow-hidden shadow-[0_24px_60px_rgba(0,0,0,0.8)] ring-1 ring-[#F4C96B]/30 mb-6 bg-[#111526]">
               <CoverArtwork
@@ -541,7 +714,6 @@ export function ComicReaderView({
             className="w-full h-full object-contain pointer-events-none"
           />
 
-          {/* Subtle bottom caption if the author wrote one for this panel */}
           {page.caption && (
             <div
               className={`absolute inset-x-0 bottom-0 px-5 pt-10 pb-8 bg-gradient-to-t from-black/88 via-black/55 to-transparent text-center transition-opacity duration-200 ${
@@ -554,7 +726,6 @@ export function ComicReaderView({
             </div>
           )}
 
-          {/* Minimal unobtrusive page corner folio */}
           {!showHud && (
             <span className="absolute bottom-2.5 right-3 text-[10px] font-medium text-[#D4DAEE]/55 tabular-nums pointer-events-none">
               {page.panelNumber}/{page.panelTotal}
@@ -567,13 +738,12 @@ export function ComicReaderView({
     if (page.kind === 'text') {
       return (
         <div className="relative w-full h-full bg-[radial-gradient(ellipse_at_top,#1B2138_0%,#111526_65%,#0C0F1C_100%)] flex flex-col justify-between px-6 sm:px-10 py-8 sm:py-10 select-none overflow-hidden">
-          {/* Subtle inner book frame line */}
           <div
             className="pointer-events-none absolute inset-3 sm:inset-5 rounded-xl border border-[#F4C96B]/14"
             aria-hidden="true"
           />
 
-          <div className="relative z-10 max-w-lg w-full mx-auto flex-1 flex flex-col justify-center overflow-y-auto no-scrollbar py-2">
+          <div className="relative z-10 max-w-lg w-full mx-auto flex-1 flex flex-col justify-center overflow-hidden py-2">
             {page.isFirstPageOfEpisode && (
               <header className="mb-6 pb-4 border-b border-[#F4C96B]/18 text-center">
                 <p className="text-[11px] uppercase tracking-[0.16em] text-[#F4C96B] mb-1.5 tabular-nums">
@@ -618,7 +788,6 @@ export function ComicReaderView({
       );
     }
 
-    // End of work page
     return (
       <div className="relative w-full h-full bg-[radial-gradient(ellipse_at_center,#171D33_0%,#090B14_80%)] flex flex-col items-center justify-center px-6 text-center select-none">
         <div className="max-w-sm w-full flex flex-col items-center gap-4">
@@ -634,10 +803,7 @@ export function ComicReaderView({
               : `Gracias por leer "${comic.title}" de ${comic.authorName}.`}
           </p>
 
-          <div
-            data-reader-control="true"
-            className="w-full flex flex-col gap-2.5 pt-2"
-          >
+          <div data-reader-control="true" className="w-full flex flex-col gap-2.5 pt-2">
             <button
               type="button"
               onClick={() => onToggleFavorite(comic)}
@@ -678,106 +844,190 @@ export function ComicReaderView({
     );
   };
 
-  // Compute the pages displayed in the 3D paper-turn stack
-  const isFlippingForward = flip?.direction === 'forward';
-  const isFlippingBackward = flip?.direction === 'backward';
-  const topLeafPage = flip
-    ? isFlippingForward
-      ? pages[flip.fromIndex]
-      : pages[flip.toIndex]
-    : currentPage;
-  const underLeafPage = flip
-    ? isFlippingForward
-      ? pages[flip.toIndex]
-      : pages[flip.fromIndex]
-    : dragDeltaX < 0
-      ? pages[safeIndex + 1]
-      : dragDeltaX > 0
-        ? pages[safeIndex - 1]
-        : null;
+  // === Real-Time Diagonal Paper Curl Polygon & Shadow Geometry ===
+  const curlGeometry = useMemo(() => {
+    if (!activeCurl) return null;
+    const { w: W, h: H } = stageSize;
+    const p = activeCurl.curl; // 0 = flat, 1 = fully turned off left
+    const tilt = (activeCurl.grabY - 0.5) * 2; // -1 (top) .. +1 (bottom)
 
-  // Live drag rotation angle so the page lifts smoothly under the reader's thumb
-  const dragAngleDeg =
-    !flip && isDragging && dragDeltaX !== 0
-      ? dragDeltaX < 0
-        ? Math.max(-72, dragDeltaX * 0.45)
-        : Math.min(22, dragDeltaX * 0.14)
-      : 0;
+    // Natural diagonal paper bend proportional to sin(p * PI) so edges settle flat at 0 and 1
+    const sinP = Math.sin(p * Math.PI);
+    const maxSlant = Math.min(W * 0.24, 96);
+    const slant = tilt * sinP * maxSlant;
+
+    // Fold crease crossing top edge (xTop, 0) and bottom edge (xBot, H)
+    const centerX = W * (1 - p);
+    const xTop = centerX + slant;
+    const xBot = centerX - slant;
+
+    // Remaining flat front page polygon (left of fold line)
+    const frontClip = `polygon(0px 0px, ${xTop.toFixed(1)}px 0px, ${xBot.toFixed(1)}px ${H}px, 0px ${H}px)`;
+
+    // White paper reverse flap peeled over to the LEFT of the fold line!
+    // Mirrors the distance from the right edge (with 0.88 foreshortening for natural paper arc curve)
+    const topPeelSpan = Math.max(0, W - xTop) * 0.88;
+    const botPeelSpan = Math.max(0, W - xBot) * 0.88;
+    const xBackTop = xTop - Math.min(topPeelSpan, W * 0.62);
+    const xBackBot = xBot - Math.min(botPeelSpan, W * 0.62);
+
+    const backClip = `polygon(${xBackTop.toFixed(1)}px 0px, ${xTop.toFixed(1)}px 0px, ${xBot.toFixed(1)}px ${H}px, ${xBackBot.toFixed(1)}px ${H}px)`;
+
+    // Gradient angle perpendicular to the fold crease so lighting tracks the exact paper bend
+    const creaseAngleRad = Math.atan2(xBot - xTop, H);
+    const normalDeg = (creaseAngleRad * 180) / Math.PI + 90;
+
+    // Dynamic shadow cast onto the underlying revealed page (right of fold crease)
+    const shadowBand = Math.max(24, Math.min(110, sinP * 115));
+    const shadowClip = `polygon(${xTop.toFixed(1)}px 0px, ${(xTop + shadowBand).toFixed(1)}px 0px, ${(xBot + shadowBand).toFixed(1)}px ${H}px, ${xBot.toFixed(1)}px ${H}px)`;
+
+    // Soft cast shadow falling from the curled white flap onto the flat left page
+    const flapShadowBand = Math.max(12, Math.min(54, sinP * 56));
+    const flapShadowClip = `polygon(${(xBackTop - flapShadowBand).toFixed(1)}px 0px, ${xBackTop.toFixed(1)}px 0px, ${xBackBot.toFixed(1)}px ${H}px, ${(xBackBot - flapShadowBand).toFixed(1)}px ${H}px)`;
+
+    // Crease line geometry so lighting & shadows track the exact diagonal fold angle
+    const skewDeg = (-Math.atan2(xBot - xTop, H) * 180) / Math.PI;
+    const foldCenterX = (xTop + xBot) / 2;
+    const backCenterX = (xBackTop + xBackBot) / 2;
+    const flapWidth = Math.max(8, foldCenterX - backCenterX);
+    const foldLineWidth = Math.max(16, Math.min(68, sinP * 72));
+    const flapMidX = (foldCenterX + backCenterX) / 2;
+
+    return {
+      frontClip,
+      backClip,
+      shadowClip,
+      flapShadowClip,
+      normalDeg,
+      sinP,
+      skewDeg,
+      foldCenterX,
+      backCenterX,
+      flapWidth,
+      foldLineWidth,
+      flapMidX,
+      xTop,
+      xBot,
+      H,
+    };
+  }, [activeCurl, stageSize]);
+
+  const frontPage = activeCurl ? pages[activeCurl.frontIdx] : currentPage;
+  const underPage = activeCurl ? pages[activeCurl.underIdx] : null;
 
   return (
-    <div className="fixed inset-0 z-40 h-[100dvh] w-full max-w-[100vw] bg-[#06070D] text-[#F9F4E8] overflow-hidden overflow-x-clip overscroll-none touch-pan-y">
-      {/* === Two-Sided 3D Paper Page-Turn Reading Stage === */}
+    <div className="fixed inset-0 z-40 h-[100dvh] w-full max-w-[100vw] bg-[#06070D] text-[#F9F4E8] overflow-hidden overflow-x-clip overscroll-none select-none">
+      {/* === Interactive 1:1 Finger/Mouse Paper-Curl Stage === */}
       <div
-        className="reader-stage relative w-full h-full cursor-pointer"
+        ref={stageRef}
+        className="relative w-full h-full overflow-hidden touch-pan-y cursor-grab active:cursor-grabbing"
         onPointerDown={handlePointerDown}
         onPointerMove={handlePointerMove}
-        onPointerUp={handlePointerUp}
-        onPointerCancel={handlePointerCancel}
+        onPointerUp={finishDrag}
+        onPointerCancel={finishDrag}
       >
-        {/* Underlying page revealed beneath the turning sheet */}
-        {underLeafPage && (
+        {/* 1. Underlying page revealed smoothly as the top sheet peels away */}
+        {underPage && (
           <div className="absolute inset-0 w-full h-full overflow-hidden">
-            {renderPageContent(underLeafPage)}
-            {/* Realistic cast shadow from the turning paper leaf */}
-            {flip && (
+            {renderPageContent(underPage)}
+          </div>
+        )}
+
+        {/* 2. Dynamic cast shadow thrown by the lifted paper sheet onto the page beneath */}
+        {curlGeometry && curlGeometry.sinP > 0.01 && (
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-0"
+            style={{
+              clipPath: curlGeometry.shadowClip,
+              WebkitClipPath: curlGeometry.shadowClip,
+              background: `linear-gradient(${curlGeometry.normalDeg.toFixed(1)}deg, rgba(0,0,0,${(0.56 * curlGeometry.sinP).toFixed(3)}) 0%, rgba(0,0,0,${(0.18 * curlGeometry.sinP).toFixed(3)}) 48%, rgba(0,0,0,0) 100%)`,
+            }}
+          />
+        )}
+
+        {/* 3. Flat left portion of the front page (clipped right along the diagonal fold line!) */}
+        {frontPage && (
+          <div
+            className="absolute inset-0 w-full h-full overflow-hidden"
+            style={
+              curlGeometry
+                ? {
+                    clipPath: curlGeometry.frontClip,
+                    WebkitClipPath: curlGeometry.frontClip,
+                  }
+                : undefined
+            }
+          >
+            {renderPageContent(frontPage)}
+
+            {/* Gentle darkening crease approaching the fold on the flat side */}
+            {curlGeometry && curlGeometry.sinP > 0.02 && (
               <div
                 aria-hidden="true"
-                className={`pointer-events-none absolute inset-0 ${
-                  isFlippingForward ? 'paper-shadow-forward' : 'paper-shadow-backward'
-                }`}
+                className="pointer-events-none absolute inset-y-0"
+                style={{
+                  left: `${curlGeometry.foldCenterX - curlGeometry.foldLineWidth * 1.4}px`,
+                  width: `${curlGeometry.foldLineWidth * 1.5}px`,
+                  background: `linear-gradient(90deg, rgba(0,0,0,0) 0%, rgba(0,0,0,${(0.28 * curlGeometry.sinP).toFixed(3)}) 100%)`,
+                  transform: `skewX(${curlGeometry.skewDeg}deg)`,
+                }}
               />
             )}
           </div>
         )}
 
-        {/* Active two-sided turning paper sheet (Front = Page, Back = Crisp White Paper) */}
-        {topLeafPage && (
+        {/* 4. Soft drop shadow cast by the curled white reverse flap back onto the flat left page */}
+        {curlGeometry && curlGeometry.sinP > 0.02 && (
           <div
-            key={flip ? `flip-${flip.fromIndex}-${flip.toIndex}` : topLeafPage.key}
-            style={
-              !flip && dragAngleDeg !== 0
-                ? {
-                    transform: `rotateY(${dragAngleDeg}deg)`,
-                    boxShadow: '18px 0 38px rgba(0,0,0,0.58)',
-                  }
-                : undefined
-            }
-            className={`paper-sheet absolute inset-0 w-full h-full ${
-              isFlippingForward
-                ? 'paper-flip-forward'
-                : isFlippingBackward
-                  ? 'paper-flip-backward'
-                  : ''
-            }`}
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-0"
+            style={{
+              clipPath: curlGeometry.flapShadowClip,
+              WebkitClipPath: curlGeometry.flapShadowClip,
+              background: `linear-gradient(${curlGeometry.normalDeg.toFixed(1)}deg, rgba(0,0,0,0) 0%, rgba(0,0,0,${(0.36 * curlGeometry.sinP).toFixed(3)}) 100%)`,
+            }}
+          />
+        )}
+
+        {/* 5. Peeling matte WHITE PAPER reverse flap curving across the diagonal crease */}
+        {curlGeometry && curlGeometry.sinP > 0.005 && (
+          <div
+            aria-hidden="true"
+            className="paper-curl-back-surface pointer-events-none absolute inset-0"
+            style={{
+              clipPath: curlGeometry.backClip,
+              WebkitClipPath: curlGeometry.backClip,
+            }}
           >
-            {/* FRONT FACE: ComicArt panel / Cover / Story text */}
-            <div className="paper-sheet-face">
-              {renderPageContent(topLeafPage)}
+            {/* Cylindrical paper curve lighting aligned 1:1 with the diagonal fold flap */}
+            <div
+              className="absolute inset-y-0"
+              style={{
+                left: `${curlGeometry.backCenterX}px`,
+                width: `${curlGeometry.flapWidth + 2}px`,
+                transform: `skewX(${curlGeometry.skewDeg}deg)`,
+                background:
+                  'linear-gradient(90deg, rgba(220,214,202,0.9) 0%, rgba(255,255,255,0.96) 14%, rgba(246,242,233,0.45) 52%, rgba(196,188,172,0.55) 84%, rgba(105,95,80,0.48) 100%)',
+                boxShadow: 'inset 2px 0 3px rgba(255,255,255,0.9)',
+              }}
+            />
 
-              {/* Left book-spine crease shadow */}
-              <div
-                aria-hidden="true"
-                className="pointer-events-none absolute inset-y-0 left-0 w-6 bg-gradient-to-r from-black/55 to-transparent"
-              />
-              {/* Right paper-edge sheen when dragging or turning */}
-              {(flip || dragAngleDeg !== 0) && (
-                <div
-                  aria-hidden="true"
-                  className="paper-curl-highlight pointer-events-none absolute inset-0"
-                />
-              )}
-            </div>
-
-            {/* BACK FACE: Realistic matte white paper reverse side visible as page flips past 90deg */}
-            <div className="paper-sheet-face paper-sheet-back" aria-hidden="true">
-              {/* Faint inner margin bleed-through lines to reinforce printed paper realism */}
-              <div className="absolute inset-8 sm:inset-12 border border-[#B8B09E]/25 rounded-sm pointer-events-none flex flex-col justify-between p-6 opacity-35">
-                <div className="h-[1px] w-1/3 bg-[#B8B09E]/40 self-center" />
-                <p className="font-display text-[11px] tracking-[0.25em] uppercase text-[#8A8170] text-center">
-                  VersoBorn
-                </p>
-                <div className="h-[1px] w-1/4 bg-[#B8B09E]/35 self-center" />
-              </div>
+            {/* Subtle soft white-paper watermark centered inside the reverse flap */}
+            <div
+              className="absolute inset-0 flex items-center justify-center pointer-events-none"
+              style={{
+                opacity: clamp(curlGeometry.sinP * 0.28, 0, 0.24),
+              }}
+            >
+              <span
+                className="font-display text-xs tracking-[0.28em] uppercase text-[#7B7261]"
+                style={{
+                  transform: `translateX(${curlGeometry.flapMidX - stageSize.w / 2}px) scaleX(-1)`,
+                }}
+              >
+                VersoBorn
+              </span>
             </div>
           </div>
         )}
@@ -794,7 +1044,6 @@ export function ComicReaderView({
         }`}
         aria-hidden={!showHud}
       >
-        {/* Top bar: Atrás · Title/Page · Inicio */}
         <header
           className={`pt-safe px-3 sm:px-5 pb-4 bg-gradient-to-b from-black/88 via-black/55 to-transparent flex items-center justify-between gap-2 min-w-0 ${
             showHud ? 'pointer-events-auto' : 'pointer-events-none'
@@ -833,7 +1082,6 @@ export function ComicReaderView({
           <div className="w-10 sm:w-20 shrink-0" aria-hidden="true" />
         </header>
 
-        {/* Right-side vertical TikTok-style Action Rail (contained via opacity/scale, no translateX overflow) */}
         <aside
           className={`self-end mr-2.5 sm:mr-5 my-auto flex flex-col items-center gap-3.5 transition-transform duration-200 ${
             showHud ? 'pointer-events-auto scale-100' : 'pointer-events-none scale-95'
@@ -915,7 +1163,6 @@ export function ComicReaderView({
           </button>
         </aside>
 
-        {/* Bottom scrubber + author info */}
         <footer
           className={`pb-safe px-3.5 sm:px-6 pt-8 bg-gradient-to-t from-black/92 via-black/62 to-transparent flex flex-col gap-3 min-w-0 ${
             showHud ? 'pointer-events-auto' : 'pointer-events-none'
@@ -939,7 +1186,7 @@ export function ComicReaderView({
             <div className="flex items-center gap-1.5 shrink-0">
               <button
                 type="button"
-                onClick={() => turnToPage(safeIndex - 1)}
+                onClick={() => turnPageWithCurl('backward')}
                 disabled={safeIndex === 0}
                 aria-label="Página anterior"
                 className="w-10 h-10 rounded-full bg-white/10 hover:bg-white/20 disabled:opacity-30 flex items-center justify-center cursor-pointer"
@@ -948,7 +1195,7 @@ export function ComicReaderView({
               </button>
               <button
                 type="button"
-                onClick={() => turnToPage(safeIndex + 1)}
+                onClick={() => turnPageWithCurl('forward')}
                 disabled={safeIndex >= pages.length - 1}
                 aria-label="Página siguiente"
                 className="w-10 h-10 rounded-full bg-[#DC323C] hover:bg-[#EE444F] disabled:opacity-30 flex items-center justify-center cursor-pointer"
@@ -969,9 +1216,9 @@ export function ComicReaderView({
                 max={pages.length - 1}
                 value={safeIndex}
                 onChange={(e) => {
-                  const nextIdx = Number(e.target.value);
-                  setCurrentIndex(nextIdx);
-                  setFlip(null);
+                  cancelAnimation();
+                  setCurlSync(null);
+                  setCurrentIndex(Number(e.target.value));
                 }}
                 aria-label="Ir a página"
                 className="flex-1 accent-[#F4C96B] h-1.5 bg-white/20 rounded-lg cursor-pointer"
@@ -1058,10 +1305,11 @@ export function ComicReaderView({
               <button
                 type="button"
                 onClick={() => {
+                  cancelAnimation();
+                  setCurlSync(null);
                   setShowChaptersSheet(false);
                   setShowHud(false);
                   setCurrentIndex(0);
-                  setFlip(null);
                 }}
                 className={`w-full min-h-[46px] px-3 rounded-xl text-left text-sm font-medium flex items-center justify-between cursor-pointer ${
                   safeIndex === 0
