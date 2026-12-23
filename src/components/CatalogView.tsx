@@ -242,7 +242,8 @@ export function CatalogView({
                     </p>
                     <p className="text-[11px] text-[#7D7985] tabular-nums">
                       {comic.episodeCount}{' '}
-                      {comic.episodeCount === 1 ? 'capítulo' : 'capítulos'} · 9:16
+                      {comic.episodeCount === 1 ? 'capítulo' : 'capítulos'} ·{' '}
+                      {comic.format === 'text' ? 'Solo texto' : '9:16'}
                     </p>
                   </button>
                 </div>

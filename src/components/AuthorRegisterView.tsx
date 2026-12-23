@@ -2,12 +2,19 @@ import { useState } from 'react';
 import { signInWithPopup, type User } from 'firebase/auth';
 import { ArrowLeft, CheckCircle2, LogIn } from 'lucide-react';
 import { auth, googleProvider } from '../firebase';
-import { saveAuthorProfile, validateHandle, validateOptionalHttpsUrl } from '../services/comicService';
+import {
+  fetchAuthorProfile,
+  saveAuthorProfile,
+  validateHandle,
+  validateOptionalHttpsUrl,
+} from '../services/comicService';
 import { LIMITS, type AuthorProfile } from '../types';
+import { VersoBornLogoMark } from './VersoBornLogo';
 
 interface AuthorRegisterViewProps {
   user: User | null;
   existingProfile: AuthorProfile | null;
+  checkingProfile?: boolean;
   onBack: () => void;
   onSuccess: (profile: AuthorProfile) => void;
 }
@@ -23,6 +30,7 @@ function suggestHandle(user: User): string {
 export function AuthorRegisterView({
   user,
   existingProfile,
+  checkingProfile = false,
   onBack,
   onSuccess,
 }: AuthorRegisterViewProps) {
@@ -44,6 +52,11 @@ export function AuthorRegisterView({
     setAuthLoading(true);
     try {
       const cred = await signInWithPopup(auth, googleProvider);
+      const foundProfile = await fetchAuthorProfile(cred.user.uid).catch(() => null);
+      if (foundProfile) {
+        onSuccess(foundProfile);
+        return;
+      }
       if (!displayName && cred.user.displayName) {
         setDisplayName(cred.user.displayName.slice(0, LIMITS.displayNameMax));
       }
@@ -126,7 +139,7 @@ export function AuthorRegisterView({
             <span>Atrás</span>
           </button>
           <h1 className="font-display text-base font-bold truncate">
-            {existingProfile ? 'Editar perfil' : 'Registro de autor'}
+            {existingProfile ? 'Editar perfil' : user ? 'Completar perfil' : 'Acceso para autores'}
           </h1>
           <div className="w-16" aria-hidden="true" />
         </div>
@@ -135,12 +148,13 @@ export function AuthorRegisterView({
       <main className="flex-1 max-w-xl w-full mx-auto px-4 sm:px-6 py-7 pb-safe">
         {!user ? (
           <div className="flex flex-col items-center text-center py-8">
-            <h2 className="font-display text-3xl font-extrabold tracking-tight text-balance mb-3">
-              Crea tu cuenta de autor
+            <VersoBornLogoMark className="w-16 h-16 mb-5 drop-shadow-[0_0_20px_rgba(244,201,107,0.34)]" />
+            <h2 className="font-display text-2xl sm:text-3xl font-bold tracking-[0.02em] text-balance mb-3 vb-headline-glow">
+              Ingresa o regístrate como autor
             </h2>
             <p className="text-sm text-[#B0B7CF] max-w-sm leading-relaxed mb-8">
-              Conecta tu cuenta de Google para proteger tus obras, editar tus capítulos desde
-              cualquier celular y aparecer en el catálogo público.
+              Si ya tienes cuenta de autor, entra con tu Google para ver tus obras y editar tus
+              capítulos. Si es tu primera vez, activaremos tu perfil al instante.
             </p>
 
             <button
@@ -150,8 +164,12 @@ export function AuthorRegisterView({
               className="w-full max-w-xs min-h-[54px] px-6 rounded-xl bg-[#F9F4E8] hover:bg-white active:scale-[0.98] disabled:opacity-60 text-[#090B14] text-sm font-bold flex items-center justify-center gap-2.5 transition-all cursor-pointer shadow-lg shadow-black/40"
             >
               <LogIn className="w-4 h-4 shrink-0" />
-              <span>{authLoading ? 'Conectando...' : 'Continuar con Google'}</span>
+              <span>{authLoading ? 'Verificando cuenta...' : 'Continuar con Google'}</span>
             </button>
+
+            <p className="mt-4 text-xs text-[#8C94B0] max-w-xs leading-relaxed">
+              Tus obras y datos previos permanecen intactos al iniciar sesión con la misma cuenta.
+            </p>
 
             {errorMsg && (
               <p role="alert" className="mt-5 text-sm text-[#FF7B85] max-w-xs">
@@ -159,16 +177,23 @@ export function AuthorRegisterView({
               </p>
             )}
           </div>
+        ) : checkingProfile || authLoading ? (
+          <div className="flex flex-col items-center justify-center text-center py-16 gap-4">
+            <VersoBornLogoMark className="w-14 h-14 animate-pulse drop-shadow-[0_0_18px_rgba(244,201,107,0.3)]" />
+            <p className="text-sm text-[#D4DAEE]">Buscando tu perfil de autor...</p>
+          </div>
         ) : (
           <form onSubmit={(e) => void handleSubmit(e)} className="flex flex-col gap-5" noValidate>
             <div className="flex items-center gap-3 pb-4 border-b border-[#F4C96B]/18">
-              <CheckCircle2 className="w-5 h-5 text-[#DC323C] shrink-0" />
+              <CheckCircle2 className="w-5 h-5 text-[#F4C96B] shrink-0" />
               <div className="min-w-0">
                 <p className="text-sm font-medium text-[#F9F4E8] truncate">
                   {user.email || 'Cuenta conectada'}
                 </p>
                 <p className="text-xs text-[#B0B7CF]">
-                  Tu correo es privado y nunca se muestra en el catálogo.
+                  {existingProfile
+                    ? 'Tu correo es privado y nunca se muestra en el catálogo.'
+                    : 'No encontramos un perfil de autor con esta cuenta todavía. Completa estos datos una sola vez para empezar a publicar.'}
                 </p>
               </div>
             </div>

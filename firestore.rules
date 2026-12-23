@@ -68,6 +68,14 @@ service cloud.firestore {
       return status in ['draft', 'published'];
     }
 
+    function isValidFormat(fmt) {
+      return fmt in ['text', 'comicart'];
+    }
+
+    function isValidAlignment(align) {
+      return align in ['left', 'center', 'right'];
+    }
+
     // === Validation Blueprints ===
     function isValidAuthor(data, authorId) {
       return data.keys().hasAll(['authorId', 'displayName', 'handle', 'bio', 'createdAt', 'updatedAt'])
@@ -130,7 +138,7 @@ service cloud.firestore {
         && data.title is string && data.title.size() >= 2 && data.title.size() <= 100
         && data.authorName is string && data.authorName.size() >= 2 && data.authorName.size() <= 80
         && isValidGenre(data.genre)
-        && isValidImageSource(data.coverUrl, 180000)
+        && isValidImageSource(data.coverUrl, 200000)
         && data.addedAt is timestamp;
     }
 
@@ -158,6 +166,7 @@ service cloud.firestore {
           'title',
           'synopsis',
           'genre',
+          'format',
           'status',
           'language',
           'coverUrl',
@@ -174,9 +183,10 @@ service cloud.firestore {
         && data.title is string && data.title.size() >= 2 && data.title.size() <= 100
         && data.synopsis is string && data.synopsis.size() >= 10 && data.synopsis.size() <= 1200
         && isValidGenre(data.genre)
+        && (!('format' in data) || isValidFormat(data.format))
         && isValidStatus(data.status)
         && data.language is string && data.language.size() >= 2 && data.language.size() <= 10
-        && isValidImageSource(data.coverUrl, 180000)
+        && isValidImageSource(data.coverUrl, 200000)
         && data.episodeCount is int && data.episodeCount >= 0 && data.episodeCount <= 500
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
@@ -201,6 +211,9 @@ service cloud.firestore {
           'number',
           'title',
           'notes',
+          'body',
+          'alignment',
+          'panelCount',
           'pageUrls',
           'createdAt',
           'updatedAt'
@@ -214,6 +227,9 @@ service cloud.firestore {
         && data.number is int && data.number >= 1 && data.number <= 500
         && data.title is string && data.title.size() >= 2 && data.title.size() <= 100
         && data.notes is string && data.notes.size() <= 1500
+        && (!('body' in data) || (data.body is string && data.body.size() <= 12000))
+        && (!('alignment' in data) || isValidAlignment(data.alignment))
+        && (!('panelCount' in data) || (data.panelCount is int && data.panelCount >= 0 && data.panelCount <= 15))
         && data.pageUrls is list
         && data.pageUrls.size() <= 10
         && (data.pageUrls.size() == 0 || (
@@ -221,6 +237,44 @@ service cloud.firestore {
           && data.pageUrls[0].size() <= 500
           && data.pageUrls[0].matches('^https://.+')
         ))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPanel(data, comicId, episodeId, panelId) {
+      return data.keys().hasAll([
+          'panelId',
+          'episodeId',
+          'comicId',
+          'authorId',
+          'order',
+          'imageUrl',
+          'caption',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'panelId',
+          'episodeId',
+          'comicId',
+          'authorId',
+          'order',
+          'imageUrl',
+          'caption',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.panelId == panelId
+        && isValidId(data.panelId)
+        && data.episodeId == episodeId
+        && isValidId(data.episodeId)
+        && data.comicId == comicId
+        && isValidId(data.comicId)
+        && data.authorId == request.auth.uid
+        && isValidId(data.authorId)
+        && data.order is int && data.order >= 1 && data.order <= 15
+        && data.imageUrl is string && data.imageUrl.size() > 0 && isValidImageSource(data.imageUrl, 200000)
+        && data.caption is string && data.caption.size() <= 200
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -267,7 +321,6 @@ service cloud.firestore {
         && isValidId(authorId)
         && isOwner(authorId);
 
-      // Private PII subcollection strictly restricted to owner
       match /private/{infoId} {
         allow get: if isVerifiedUser()
           && isValidId(authorId)
@@ -327,7 +380,6 @@ service cloud.firestore {
         && isValidId(readerId)
         && isOwner(readerId);
 
-      // Private PII subcollection strictly restricted to owner
       match /private/{infoId} {
         allow get: if isVerifiedUser()
           && isValidId(readerId)
@@ -356,7 +408,6 @@ service cloud.firestore {
           && isOwner(readerId);
       }
 
-      // Favorites subcollection (readable by owner for managing, and public list for shared profile links)
       match /favorites/{comicId} {
         allow get: if isValidId(readerId) && isValidId(comicId) && isOwner(readerId);
         allow list: if isValidId(readerId) && isOwner(readerId);
@@ -378,7 +429,7 @@ service cloud.firestore {
       }
     }
 
-    // === Comic Works (9:16 Mobile Size) ===
+    // === Comic Works & Text Stories ===
     match /comics/{comicId} {
       allow get: if isValidId(comicId)
         && (
@@ -410,6 +461,7 @@ service cloud.firestore {
               'title',
               'synopsis',
               'genre',
+              'format',
               'status',
               'language',
               'coverUrl',
@@ -465,6 +517,9 @@ service cloud.firestore {
             'number',
             'title',
             'notes',
+            'body',
+            'alignment',
+            'panelCount',
             'pageUrls',
             'updatedAt'
           ])
@@ -475,6 +530,60 @@ service cloud.firestore {
           && isValidId(episodeId)
           && existing().authorId == request.auth.uid
           && isParentComicOwner(comicId);
+
+        // === Ordered 9:16 ComicArt Panels Subcollection ===
+        match /panels/{panelId} {
+          allow get: if isValidId(comicId)
+            && isValidId(episodeId)
+            && isValidId(panelId)
+            && (
+              isParentComicPublished(comicId)
+              || (isSignedIn() && isParentComicOwner(comicId))
+            );
+
+          allow list: if isValidId(comicId)
+            && isValidId(episodeId)
+            && (
+              isParentComicPublished(comicId)
+              || (isSignedIn() && isParentComicOwner(comicId))
+            );
+
+          allow create: if isVerifiedUser()
+            && isValidId(comicId)
+            && isValidId(episodeId)
+            && isValidId(panelId)
+            && isValidPanel(incoming(), comicId, episodeId, panelId)
+            && incoming().createdAt == request.time
+            && incoming().updatedAt == request.time
+            && isParentComicOwner(comicId);
+
+          allow update: if isVerifiedUser()
+            && isValidId(comicId)
+            && isValidId(episodeId)
+            && isValidId(panelId)
+            && isValidPanel(incoming(), comicId, episodeId, panelId)
+            && existing().authorId == request.auth.uid
+            && incoming().authorId == existing().authorId
+            && incoming().comicId == existing().comicId
+            && incoming().episodeId == existing().episodeId
+            && incoming().panelId == existing().panelId
+            && incoming().createdAt == existing().createdAt
+            && incoming().updatedAt == request.time
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'order',
+              'imageUrl',
+              'caption',
+              'updatedAt'
+            ])
+            && isParentComicOwner(comicId);
+
+          allow delete: if isVerifiedUser()
+            && isValidId(comicId)
+            && isValidId(episodeId)
+            && isValidId(panelId)
+            && existing().authorId == request.auth.uid
+            && isParentComicOwner(comicId);
+        }
       }
     }
   }

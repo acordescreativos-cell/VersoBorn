@@ -24,6 +24,7 @@ function AppShell() {
   const [view, setView] = useState<AppView>('home');
   const [user, setUser] = useState<User | null>(null);
   const [authorProfile, setAuthorProfile] = useState<AuthorProfile | null>(null);
+  const [checkingAuthorProfile, setCheckingAuthorProfile] = useState(false);
   const [readerProfile, setReaderProfile] = useState<ReaderProfile | null>(null);
   const [favoriteIds, setFavoriteIds] = useState<Set<string>>(new Set());
   const [selectedComic, setSelectedComic] = useState<ComicWork | null>(null);
@@ -34,10 +35,12 @@ function AppShell() {
       setUser(firebaseUser);
       if (!firebaseUser) {
         setAuthorProfile(null);
+        setCheckingAuthorProfile(false);
         setReaderProfile(null);
         setFavoriteIds(new Set());
         return;
       }
+      setCheckingAuthorProfile(true);
       void (async () => {
         try {
           const [author, reader] = await Promise.all([
@@ -54,6 +57,8 @@ function AppShell() {
           }
         } catch {
           // Leave signed-in user able to register
+        } finally {
+          setCheckingAuthorProfile(false);
         }
       })();
     });
@@ -182,6 +187,7 @@ function AppShell() {
         <AuthorRegisterView
           user={user}
           existingProfile={authorProfile}
+          checkingProfile={checkingAuthorProfile}
           onBack={() => navigate(authorProfile ? 'studio' : 'publish-promo')}
           onSuccess={(profile) => {
             setAuthorProfile(profile);
@@ -210,6 +216,7 @@ function AppShell() {
         <AuthorRegisterView
           user={user}
           existingProfile={null}
+          checkingProfile={checkingAuthorProfile}
           onBack={() => navigate('home')}
           onSuccess={(profile) => {
             setAuthorProfile(profile);

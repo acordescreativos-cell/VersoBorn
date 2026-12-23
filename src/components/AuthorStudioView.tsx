@@ -1,9 +1,15 @@
 import { useEffect, useRef, useState } from 'react';
 import { signOut } from 'firebase/auth';
 import {
+  AlignCenter,
+  AlignLeft,
+  AlignRight,
   ArrowLeft,
   BookOpen,
+  ChevronLeft,
+  ChevronRight,
   Edit3,
+  ImagePlus,
   Layers,
   LogOut,
   Plus,
@@ -14,6 +20,7 @@ import {
 } from 'lucide-react';
 import { auth } from '../firebase';
 import {
+  addComicArtEpisodeWithPanels,
   addComicEpisode,
   fetchAuthorComics,
   fetchComicEpisodes,
@@ -21,7 +28,7 @@ import {
   removeComicEpisode,
   saveComic,
 } from '../services/comicService';
-import { compressCover9x16File } from '../utils/imageUtils';
+import { compressCover9x16File, compressPanel9x16File } from '../utils/imageUtils';
 import {
   COMIC_GENRES,
   LIMITS,
@@ -30,10 +37,16 @@ import {
   type ComicGenre,
   type ComicStatus,
   type ComicWork,
+  type DraftPanelItem,
+  type TextAlignment,
+  type WorkFormat,
 } from '../types';
+import { ComicArtStudioEditorView } from './ComicArtStudioEditorView';
 import { CoverArtwork } from './CoverArtwork';
 import { PayPalBoostModal } from './PayPalBoostModal';
 import { PayPalDonateButton } from './PayPalDonateButton';
+import { TextStoryEditorView } from './TextStoryEditorView';
+import { WorkTypePickerModal } from './WorkTypePickerModal';
 
 interface AuthorStudioViewProps {
   author: AuthorProfile;
@@ -56,7 +69,11 @@ export function AuthorStudioView({
   const [loading, setLoading] = useState(true);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
-  // Comic form state
+  // Format picker & full-screen pre-publication editors
+  const [showTypePicker, setShowTypePicker] = useState(false);
+  const [activeEditorFormat, setActiveEditorFormat] = useState<WorkFormat | null>(null);
+
+  // Comic edit metadata form state
   const [showComicForm, setShowComicForm] = useState(false);
   const [editingComic, setEditingComic] = useState<ComicWork | null>(null);
   const [title, setTitle] = useState('');
@@ -80,7 +97,12 @@ export function AuthorStudioView({
   const [epTitle, setEpTitle] = useState('');
   const [epNotes, setEpNotes] = useState('');
   const [epUrlsText, setEpUrlsText] = useState('');
+  const [epBody, setEpBody] = useState('');
+  const [epAlignment, setEpAlignment] = useState<TextAlignment>('left');
+  const [epPanels, setEpPanels] = useState<DraftPanelItem[]>([]);
+  const [uploadingEpPanels, setUploadingEpPanels] = useState(false);
   const [savingEp, setSavingEp] = useState(false);
+  const epPanelInputRef = useRef<HTMLInputElement | null>(null);
 
   // Inline delete confirmation
   const [confirmDeleteComicId, setConfirmDeleteComicId] = useState<string | null>(null);
@@ -102,17 +124,11 @@ export function AuthorStudioView({
     void loadMyComics();
   }, [author.authorId]);
 
-  const openNewComicForm = () => {
-    setEditingComic(null);
-    setTitle('');
-    setSynopsis('');
-    setGenre('Fantasía');
-    setCoverUrl('');
-    setCoverNotice(null);
-    setStatus('published');
+  const openNewWorkPicker = () => {
     setErrorMsg(null);
-    setShowComicForm(true);
+    setShowComicForm(false);
     setActiveComicForEpisodes(null);
+    setShowTypePicker(true);
   };
 
   const openEditComicForm = (comic: ComicWork) => {
@@ -165,6 +181,7 @@ export function AuthorStudioView({
         title,
         synopsis,
         genre,
+        format: editingComic?.format ?? 'comicart',
         status,
         coverUrl,
       });
@@ -205,11 +222,60 @@ export function AuthorStudioView({
       setEpTitle('');
       setEpNotes('');
       setEpUrlsText('');
+      setEpBody('');
+      setEpAlignment('left');
+      setEpPanels([]);
     } catch {
       setErrorMsg('No pudimos cargar los capítulos.');
     } finally {
       setLoadingEpisodes(false);
     }
+  };
+
+  const handleEpPanelUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const fileList = e.target.files;
+    if (!fileList || fileList.length === 0) return;
+    setErrorMsg(null);
+    setUploadingEpPanels(true);
+    try {
+      const remaining = Math.max(0, LIMITS.maxPanelsPerEpisode - epPanels.length);
+      if (remaining === 0) {
+        setErrorMsg(`Máximo ${LIMITS.maxPanelsPerEpisode} paneles 9:16 por capítulo.`);
+        return;
+      }
+      const files = Array.from(fileList).slice(0, remaining);
+      const nextItems: DraftPanelItem[] = [];
+      for (const file of files) {
+        const result = await compressPanel9x16File(file);
+        nextItems.push({
+          localId: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+          imageUrl: result.dataUrl,
+          caption: '',
+          originalWidth: result.originalWidth,
+          originalHeight: result.originalHeight,
+          isNearNineBySixteen: result.isNearNineBySixteen,
+        });
+      }
+      setEpPanels((prev) => [...prev, ...nextItems].slice(0, LIMITS.maxPanelsPerEpisode));
+    } catch (err) {
+      setErrorMsg(
+        err instanceof Error ? err.message : 'Usa imágenes JPG o PNG en formato 9:16.',
+      );
+    } finally {
+      setUploadingEpPanels(false);
+      if (epPanelInputRef.current) epPanelInputRef.current.value = '';
+    }
+  };
+
+  const moveEpPanel = (idx: number, dir: -1 | 1) => {
+    const target = idx + dir;
+    if (target < 0 || target >= epPanels.length) return;
+    setEpPanels((prev) => {
+      const copy = [...prev];
+      const [item] = copy.splice(idx, 1);
+      copy.splice(target, 0, item);
+      return copy;
+    });
   };
 
   const handleAddEpisode = async (e: React.FormEvent) => {
@@ -218,25 +284,56 @@ export function AuthorStudioView({
     setErrorMsg(null);
     setSavingEp(true);
     try {
-      const urls = epUrlsText
-        .split('\n')
-        .map((line) => line.trim())
-        .filter(Boolean);
-      const created = await addComicEpisode({
-        comicId: activeComicForEpisodes.comicId,
-        authorId: author.authorId,
-        number: epNumber,
-        title: epTitle,
-        notes: epNotes,
-        pageUrls: urls,
-        currentEpisodeCount: episodes.length,
-      });
+      let created: ComicEpisode;
+      if (activeComicForEpisodes.format === 'text') {
+        if (epBody.trim().length < 10) {
+          throw new Error('Escribe al menos unas líneas en el capítulo antes de guardar.');
+        }
+        created = await addComicEpisode({
+          comicId: activeComicForEpisodes.comicId,
+          authorId: author.authorId,
+          number: epNumber,
+          title: epTitle,
+          notes: epNotes,
+          body: epBody.trim(),
+          alignment: epAlignment,
+          pageUrls: [],
+          currentEpisodeCount: episodes.length,
+        });
+      } else if (epPanels.length > 0) {
+        created = await addComicArtEpisodeWithPanels({
+          comicId: activeComicForEpisodes.comicId,
+          authorId: author.authorId,
+          number: epNumber,
+          title: epTitle,
+          notes: epNotes,
+          panels: epPanels,
+          currentEpisodeCount: episodes.length,
+        });
+      } else {
+        const urls = epUrlsText
+          .split('\n')
+          .map((line) => line.trim())
+          .filter(Boolean);
+        created = await addComicEpisode({
+          comicId: activeComicForEpisodes.comicId,
+          authorId: author.authorId,
+          number: epNumber,
+          title: epTitle,
+          notes: epNotes,
+          pageUrls: urls,
+          currentEpisodeCount: episodes.length,
+        });
+      }
       const updated = [...episodes, created].sort((a, b) => a.number - b.number);
       setEpisodes(updated);
       setEpNumber(created.number + 1);
       setEpTitle('');
       setEpNotes('');
       setEpUrlsText('');
+      setEpBody('');
+      setEpAlignment('left');
+      setEpPanels([]);
       setComics((prev) =>
         prev.map((c) =>
           c.comicId === activeComicForEpisodes.comicId
@@ -251,7 +348,7 @@ export function AuthorStudioView({
       setErrorMsg(
         err instanceof Error && !err.message.startsWith('{')
           ? err.message
-          : 'No pudimos guardar el capítulo. Revisa el título y las URLs (https://).',
+          : 'No pudimos guardar el capítulo. Revisa los campos e intenta de nuevo.',
       );
     } finally {
       setSavingEp(false);
@@ -282,6 +379,32 @@ export function AuthorStudioView({
     await signOut(auth);
     onSignedOut();
   };
+
+  if (activeEditorFormat === 'text') {
+    return (
+      <TextStoryEditorView
+        author={author}
+        onCancel={() => setActiveEditorFormat(null)}
+        onSaved={() => {
+          setActiveEditorFormat(null);
+          void loadMyComics();
+        }}
+      />
+    );
+  }
+
+  if (activeEditorFormat === 'comicart') {
+    return (
+      <ComicArtStudioEditorView
+        author={author}
+        onCancel={() => setActiveEditorFormat(null)}
+        onSaved={() => {
+          setActiveEditorFormat(null);
+          void loadMyComics();
+        }}
+      />
+    );
+  }
 
   return (
     <div className="min-h-[100dvh] bg-[#090B14] text-[#F9F4E8] flex flex-col">
@@ -342,7 +465,7 @@ export function AuthorStudioView({
             </button>
             <button
               type="button"
-              onClick={openNewComicForm}
+              onClick={openNewWorkPicker}
               className="min-h-[44px] px-4 rounded-xl bg-[#DC323C] hover:bg-[#EE444F] text-sm font-bold text-white inline-flex items-center gap-2 transition-colors cursor-pointer whitespace-nowrap"
             >
               <Plus className="w-4 h-4" />
@@ -576,8 +699,13 @@ export function AuthorStudioView({
                         {ep.title}
                       </p>
                       <p className="text-xs text-[#B0B7CF] tabular-nums">
-                        {ep.pageUrls.length}{' '}
-                        {ep.pageUrls.length === 1 ? 'página 9:16' : 'páginas 9:16'}
+                        {(ep.panelCount ?? 0) > 0
+                          ? `${ep.panelCount} ${ep.panelCount === 1 ? 'panel 9:16' : 'paneles 9:16'}`
+                          : ep.pageUrls.length > 0
+                            ? `${ep.pageUrls.length} ${ep.pageUrls.length === 1 ? 'página 9:16' : 'páginas 9:16'}`
+                            : ep.body
+                              ? `${ep.body.trim().split(/\s+/).length} palabras`
+                              : 'Sin contenido aún'}
                       </p>
                     </div>
                     <button
@@ -597,7 +725,11 @@ export function AuthorStudioView({
               onSubmit={(e) => void handleAddEpisode(e)}
               className="pt-4 border-t border-[#F4C96B]/18 flex flex-col gap-3.5"
             >
-              <h4 className="font-display text-base font-bold">Añadir capítulo (9:16)</h4>
+              <h4 className="font-display text-base font-bold">
+                {activeComicForEpisodes.format === 'text'
+                  ? 'Añadir capítulo de texto'
+                  : 'Añadir capítulo (paneles 9:16 JPG/PNG)'}
+              </h4>
               <div className="grid grid-cols-3 gap-3">
                 <div className="col-span-1 flex flex-col gap-1">
                   <label htmlFor="ep-number" className="text-xs font-medium text-[#D4DAEE]">
@@ -631,34 +763,157 @@ export function AuthorStudioView({
                 </div>
               </div>
 
-              <div className="flex flex-col gap-1">
-                <label htmlFor="ep-urls" className="text-xs font-medium text-[#D4DAEE]">
-                  URLs de páginas en tamaño 9:16 (1080 × 1920 px · máx. 10, una por línea, https://)
-                </label>
-                <textarea
-                  id="ep-urls"
-                  rows={3}
-                  value={epUrlsText}
-                  onChange={(e) => setEpUrlsText(e.target.value)}
-                  placeholder={
-                    'https://ejemplo.com/pagina-1-9x16.jpg\nhttps://ejemplo.com/pagina-2-9x16.jpg'
-                  }
-                  className="w-full p-3.5 rounded-xl bg-[#090B14] border border-[#F4C96B]/20 text-xs text-[#F9F4E8] placeholder:text-[#7C84A0] focus:outline-none focus:border-[#DC323C] resize-none"
-                />
-              </div>
+              {activeComicForEpisodes.format === 'text' ? (
+                <div className="flex flex-col gap-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <label htmlFor="ep-body" className="text-xs font-medium text-[#D4DAEE]">
+                      Texto del capítulo * (soporta **negrita**, *cursiva*, __subrayado__)
+                    </label>
+                    <div className="flex items-center gap-1 shrink-0">
+                      {(
+                        [
+                          { val: 'left', icon: AlignLeft, label: 'Izquierda' },
+                          { val: 'center', icon: AlignCenter, label: 'Centrar' },
+                          { val: 'right', icon: AlignRight, label: 'Derecha' },
+                        ] as const
+                      ).map(({ val, icon: Icon, label }) => (
+                        <button
+                          key={val}
+                          type="button"
+                          onClick={() => setEpAlignment(val)}
+                          aria-label={label}
+                          className={`min-h-[32px] min-w-[32px] rounded-lg flex items-center justify-center cursor-pointer transition-colors ${
+                            epAlignment === val
+                              ? 'bg-[#F4C96B] text-[#090B14]'
+                              : 'bg-[#090B14] text-[#B0B7CF] hover:text-white'
+                          }`}
+                        >
+                          <Icon className="w-3.5 h-3.5" />
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                  <textarea
+                    id="ep-body"
+                    rows={8}
+                    required
+                    maxLength={LIMITS.episodeBodyMax}
+                    value={epBody}
+                    onChange={(e) => setEpBody(e.target.value)}
+                    placeholder="Escribe el contenido de tu capítulo..."
+                    className={`w-full p-4 rounded-xl bg-[#090B14] border border-[#F4C96B]/20 text-sm text-[#F9F4E8] placeholder:text-[#7C84A0] focus:outline-none focus:border-[#F4C96B] leading-relaxed resize-y ${
+                      epAlignment === 'center'
+                        ? 'text-center'
+                        : epAlignment === 'right'
+                          ? 'text-right'
+                          : 'text-left'
+                    }`}
+                  />
+                </div>
+              ) : (
+                <div className="flex flex-col gap-3">
+                  <input
+                    ref={epPanelInputRef}
+                    type="file"
+                    accept="image/jpeg,image/png,.jpg,.jpeg,.png"
+                    multiple
+                    onChange={(e) => void handleEpPanelUpload(e)}
+                    className="hidden"
+                  />
+                  <div className="flex items-center justify-between gap-3">
+                    <span className="text-xs font-medium text-[#D4DAEE]">
+                      Paneles 9:16 (JPG/PNG · máx. {LIMITS.maxPanelsPerEpisode})
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => epPanelInputRef.current?.click()}
+                      disabled={uploadingEpPanels || epPanels.length >= LIMITS.maxPanelsPerEpisode}
+                      className="min-h-[40px] px-3.5 rounded-xl bg-[#191F36] hover:bg-[#222A46] disabled:opacity-50 text-xs font-semibold text-[#F9F4E8] inline-flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <ImagePlus className="w-4 h-4 text-[#F4C96B]" />
+                      <span>{uploadingEpPanels ? 'Procesando...' : 'Subir paneles 9:16'}</span>
+                    </button>
+                  </div>
+
+                  {epPanels.length > 0 && (
+                    <div className="flex gap-2.5 overflow-x-auto pb-2 no-scrollbar">
+                      {epPanels.map((p, idx) => (
+                        <div key={p.localId} className="w-24 shrink-0 flex flex-col gap-1.5">
+                          <div className="relative aspect-[9/16] rounded-lg overflow-hidden bg-[#090B14] ring-1 ring-[#F4C96B]/25">
+                            <img
+                              src={p.imageUrl}
+                              alt={`Panel ${idx + 1}`}
+                              className="w-full h-full object-cover"
+                            />
+                            <span className="absolute top-1 left-1 text-[10px] font-bold bg-black/75 text-[#F9F4E8] px-1.5 py-0.5 rounded tabular-nums">
+                              {idx + 1}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setEpPanels((prev) => prev.filter((_, i) => i !== idx))
+                              }
+                              aria-label={`Quitar panel ${idx + 1}`}
+                              className="absolute top-1 right-1 w-6 h-6 rounded bg-black/75 text-[#FF7B85] flex items-center justify-center cursor-pointer"
+                            >
+                              <Trash2 className="w-3 h-3" />
+                            </button>
+                          </div>
+                          <div className="flex items-center justify-between gap-1">
+                            <button
+                              type="button"
+                              onClick={() => moveEpPanel(idx, -1)}
+                              disabled={idx === 0}
+                              aria-label="Mover a la izquierda"
+                              className="flex-1 min-h-[28px] rounded bg-[#090B14] disabled:opacity-30 text-[#D4DAEE] flex items-center justify-center cursor-pointer"
+                            >
+                              <ChevronLeft className="w-3.5 h-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => moveEpPanel(idx, 1)}
+                              disabled={idx === epPanels.length - 1}
+                              aria-label="Mover a la derecha"
+                              className="flex-1 min-h-[28px] rounded bg-[#090B14] disabled:opacity-30 text-[#D4DAEE] flex items-center justify-center cursor-pointer"
+                            >
+                              <ChevronRight className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+
+                  {epPanels.length === 0 && (
+                    <div className="flex flex-col gap-1">
+                      <label htmlFor="ep-urls" className="text-[11px] text-[#B0B7CF]">
+                        O pega URLs de páginas 9:16 (opcional, una por línea, https://)
+                      </label>
+                      <textarea
+                        id="ep-urls"
+                        rows={2}
+                        value={epUrlsText}
+                        onChange={(e) => setEpUrlsText(e.target.value)}
+                        placeholder="https://ejemplo.com/pagina-1-9x16.jpg"
+                        className="w-full p-3 rounded-xl bg-[#090B14] border border-[#F4C96B]/20 text-xs text-[#F9F4E8] placeholder:text-[#7C84A0] focus:outline-none focus:border-[#DC323C] resize-none"
+                      />
+                    </div>
+                  )}
+                </div>
+              )}
 
               <div className="flex flex-col gap-1">
                 <label htmlFor="ep-notes" className="text-xs font-medium text-[#D4DAEE]">
-                  Nota del autor o fragmento narrativo (opcional)
+                  Nota del autor (opcional)
                 </label>
                 <textarea
                   id="ep-notes"
-                  rows={3}
+                  rows={2}
                   maxLength={LIMITS.episodeNotesMax}
                   value={epNotes}
                   onChange={(e) => setEpNotes(e.target.value)}
-                  placeholder="Comparte el guión o un mensaje para tus lectores..."
-                  className="w-full p-3.5 rounded-xl bg-[#090B14] border border-[#F4C96B]/20 text-sm text-[#F9F4E8] placeholder:text-[#7C84A0] focus:outline-none focus:border-[#DC323C] resize-none"
+                  placeholder="Comparte un mensaje para tus lectores..."
+                  className="w-full p-3 rounded-xl bg-[#090B14] border border-[#F4C96B]/20 text-sm text-[#F9F4E8] placeholder:text-[#7C84A0] focus:outline-none focus:border-[#DC323C] resize-none"
                 />
               </div>
 
@@ -695,7 +950,7 @@ export function AuthorStudioView({
               </p>
               <button
                 type="button"
-                onClick={openNewComicForm}
+                onClick={openNewWorkPicker}
                 className="min-h-[48px] px-6 rounded-xl bg-[#DC323C] hover:bg-[#EE444F] text-sm font-bold text-white inline-flex items-center gap-2 transition-colors cursor-pointer"
               >
                 <Plus className="w-4 h-4" />
@@ -726,7 +981,8 @@ export function AuthorStudioView({
                     </h4>
                     <p className="text-xs text-[#B0B7CF] tabular-nums">
                       {comic.status === 'published' ? 'Publicado' : 'Borrador'} · {comic.genre} ·{' '}
-                      9:16 · {comic.episodeCount}{' '}
+                      {comic.format === 'text' ? 'Solo texto' : 'ComicArt 9:16'} ·{' '}
+                      {comic.episodeCount}{' '}
                       {comic.episodeCount === 1 ? 'capítulo' : 'capítulos'}
                     </p>
                     <p className="text-xs text-[#C9CFE6] line-clamp-2 leading-relaxed">
@@ -804,6 +1060,16 @@ export function AuthorStudioView({
           <PayPalDonateButton />
         </div>
       </main>
+
+      {showTypePicker && (
+        <WorkTypePickerModal
+          onSelect={(format) => {
+            setShowTypePicker(false);
+            setActiveEditorFormat(format);
+          }}
+          onClose={() => setShowTypePicker(false)}
+        />
+      )}
 
       {boostTargetComic && (
         <PayPalBoostModal comic={boostTargetComic} onClose={() => setBoostTargetComic(null)} />

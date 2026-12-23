@@ -108,3 +108,53 @@ export async function compressCover9x16File(file: File): Promise<CompressedImage
     isNearNineBySixteen,
   };
 }
+
+/**
+ * Strictly accepts JPG or PNG files for ComicArt panels and compresses them
+ * to crisp mobile 9:16 format (450x800 JPEG <= LIMITS.panelImageMax).
+ */
+export async function compressPanel9x16File(file: File): Promise<CompressedImageResult> {
+  const validMime = file.type === 'image/jpeg' || file.type === 'image/png';
+  const validExt = /\.(jpe?g|png)$/i.test(file.name);
+  if (!validMime && !validExt) {
+    throw new Error('Solo se permiten imágenes JPG o PNG para los paneles ComicArt.');
+  }
+
+  const img = await loadImageFromFile(file);
+  const origW = img.naturalWidth;
+  const origH = img.naturalHeight;
+  const ratio = origW / Math.max(1, origH);
+  const targetRatio = 9 / 16;
+  const isNearNineBySixteen = Math.abs(ratio - targetRatio) <= 0.14;
+
+  const targetW = 450;
+  const targetH = 800;
+  const canvas = document.createElement('canvas');
+  canvas.width = targetW;
+  canvas.height = targetH;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) throw new Error('Tu navegador no permite procesar imágenes.');
+
+  let sx = 0;
+  let sy = 0;
+  let sw = origW;
+  let sh = origH;
+
+  if (ratio > targetRatio) {
+    sw = origH * targetRatio;
+    sx = (origW - sw) / 2;
+  } else {
+    sh = origW / targetRatio;
+    sy = (origH - sh) / 2;
+  }
+
+  ctx.drawImage(img, sx, sy, sw, sh, 0, 0, targetW, targetH);
+
+  const dataUrl = compressCanvasToLimit(canvas, LIMITS.panelImageMax, 0.8);
+  return {
+    dataUrl,
+    originalWidth: origW,
+    originalHeight: origH,
+    isNearNineBySixteen,
+  };
+}

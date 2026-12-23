@@ -1,8 +1,13 @@
 import { useEffect, useState } from 'react';
 import { ArrowLeft, ChevronRight, ExternalLink, Heart } from 'lucide-react';
-import { fetchAuthorProfile, fetchComicEpisodes } from '../services/comicService';
-import type { AuthorProfile, ComicEpisode, ComicWork } from '../types';
+import {
+  fetchAuthorProfile,
+  fetchComicEpisodes,
+  fetchEpisodePanels,
+} from '../services/comicService';
+import type { AuthorProfile, ComicEpisode, ComicPanel, ComicWork } from '../types';
 import { CoverArtwork } from './CoverArtwork';
+import { RichTextRenderer } from './RichTextRenderer';
 import { SocialShareBar } from './SocialShareBar';
 
 interface ComicReaderViewProps {
@@ -21,6 +26,8 @@ export function ComicReaderView({
   const [episodes, setEpisodes] = useState<ComicEpisode[]>([]);
   const [authorProfile, setAuthorProfile] = useState<AuthorProfile | null>(null);
   const [activeEpisode, setActiveEpisode] = useState<ComicEpisode | null>(null);
+  const [panels, setPanels] = useState<ComicPanel[]>([]);
+  const [loadingPanels, setLoadingPanels] = useState(false);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
@@ -47,9 +54,40 @@ export function ComicReaderView({
     };
   }, [comic.comicId, comic.authorId]);
 
+  useEffect(() => {
+    let active = true;
+    if (!activeEpisode || (activeEpisode.panelCount ?? 0) === 0) {
+      setPanels([]);
+      setLoadingPanels(false);
+      return;
+    }
+    const loadPanels = async () => {
+      setLoadingPanels(true);
+      try {
+        const fetched = await fetchEpisodePanels(comic.comicId, activeEpisode.episodeId);
+        if (active) setPanels(fetched);
+      } catch {
+        if (active) setPanels([]);
+      } finally {
+        if (active) setLoadingPanels(false);
+      }
+    };
+    void loadPanels();
+    return () => {
+      active = false;
+    };
+  }, [comic.comicId, activeEpisode]);
+
   if (activeEpisode) {
     const idx = episodes.findIndex((ep) => ep.episodeId === activeEpisode.episodeId);
     const nextEpisode = idx >= 0 ? episodes[idx + 1] : undefined;
+    const hasPanels = panels.length > 0;
+    const hasLegacyPages = activeEpisode.pageUrls.length > 0;
+    const hasBody = Boolean(activeEpisode.body && activeEpisode.body.trim().length > 0);
+    const wordCount = hasBody
+      ? activeEpisode.body!.trim().split(/\s+/).filter(Boolean).length
+      : 0;
+    const readingMinutes = Math.max(1, Math.round(wordCount / 200));
 
     return (
       <div className="min-h-[100dvh] bg-[#090B14] text-[#F9F4E8] flex flex-col">
@@ -70,8 +108,41 @@ export function ComicReaderView({
           </div>
         </header>
 
-        <main className="flex-1 w-full max-w-md mx-auto flex flex-col pb-safe">
-          {activeEpisode.pageUrls.length > 0 ? (
+        <main
+          className={`flex-1 w-full mx-auto flex flex-col pb-safe ${
+            hasBody && !hasPanels && !hasLegacyPages ? 'max-w-2xl' : 'max-w-md'
+          }`}
+        >
+          {loadingPanels && (
+            <div className="px-6 py-20 text-center text-sm text-[#B0B7CF]">
+              Cargando paneles 9:16...
+            </div>
+          )}
+
+          {!loadingPanels && hasPanels && (
+            <div className="flex flex-col w-full gap-1">
+              {panels.map((panel, panelIdx) => (
+                <figure key={panel.panelId} className="w-full flex flex-col bg-[#090B14]">
+                  <div className="w-full aspect-[9/16] bg-[#111526] overflow-hidden">
+                    <img
+                      src={panel.imageUrl}
+                      alt={`${comic.title} capítulo ${activeEpisode.number}, panel ${panelIdx + 1}`}
+                      referrerPolicy="no-referrer"
+                      className="w-full h-full object-contain bg-[#090B14]"
+                      loading="lazy"
+                    />
+                  </div>
+                  {panel.caption && (
+                    <figcaption className="px-4 py-3 text-sm text-[#EDE8D8] leading-relaxed text-center bg-[#0D1020]">
+                      {panel.caption}
+                    </figcaption>
+                  )}
+                </figure>
+              ))}
+            </div>
+          )}
+
+          {!loadingPanels && !hasPanels && hasLegacyPages && (
             <div className="flex flex-col w-full">
               {activeEpisode.pageUrls.map((url, pageIdx) => (
                 <div
@@ -88,12 +159,31 @@ export function ComicReaderView({
                 </div>
               ))}
             </div>
-          ) : null}
+          )}
+
+          {hasBody && (
+            <article className="px-6 sm:px-8 py-10">
+              <header className="mb-8 pb-5 border-b border-[#F4C96B]/18 text-center">
+                <p className="text-xs text-[#F4C96B] tracking-[0.14em] uppercase mb-2 tabular-nums">
+                  Capítulo {activeEpisode.number} · {readingMinutes} min de lectura
+                </p>
+                <h1 className="font-display text-2xl sm:text-3xl font-bold text-[#F9F4E8] text-balance">
+                  {activeEpisode.title}
+                </h1>
+              </header>
+              <RichTextRenderer
+                text={activeEpisode.body!}
+                alignment={activeEpisode.alignment ?? 'left'}
+              />
+            </article>
+          )}
 
           {activeEpisode.notes && (
-            <div className="px-5 py-8">
+            <div className="px-5 py-8 border-t border-[#F4C96B]/12">
               <p className="text-xs text-[#B0B7CF] mb-2">
-                {activeEpisode.pageUrls.length > 0 ? 'Nota del autor' : 'Contenido del capítulo'}
+                {hasPanels || hasLegacyPages || hasBody
+                  ? 'Nota del autor'
+                  : 'Contenido del capítulo'}
               </p>
               <p className="text-base text-[#EDE8D8] leading-relaxed whitespace-pre-wrap">
                 {activeEpisode.notes}
@@ -101,9 +191,9 @@ export function ComicReaderView({
             </div>
           )}
 
-          {!activeEpisode.notes && activeEpisode.pageUrls.length === 0 && (
+          {!loadingPanels && !activeEpisode.notes && !hasPanels && !hasLegacyPages && !hasBody && (
             <div className="px-6 py-20 text-center text-[#B0B7CF] text-sm">
-              Este capítulo aún no tiene páginas cargadas.
+              Este capítulo aún no tiene contenido cargado.
             </div>
           )}
 
@@ -179,8 +269,8 @@ export function ComicReaderView({
 
           <div className="flex-1 flex flex-col justify-center gap-3 text-center sm:text-left">
             <p className="text-xs text-[#B0B7CF] tabular-nums">
-              {comic.genre} · 9:16 · {comic.episodeCount}{' '}
-              {comic.episodeCount === 1 ? 'capítulo' : 'capítulos'}
+              {comic.genre} · {comic.format === 'text' ? 'Solo texto' : 'ComicArt · 9:16'} ·{' '}
+              {comic.episodeCount} {comic.episodeCount === 1 ? 'capítulo' : 'capítulos'}
             </p>
             <h1 className="font-display text-3xl sm:text-4xl font-extrabold tracking-tight leading-tight text-balance">
               {comic.title}
@@ -255,9 +345,13 @@ export function ComicReaderView({
                       {ep.title}
                     </p>
                     <p className="text-xs text-[#B0B7CF] tabular-nums">
-                      {ep.pageUrls.length > 0
-                        ? `${ep.pageUrls.length} ${ep.pageUrls.length === 1 ? 'página 9:16' : 'páginas 9:16'}`
-                        : 'Lectura de nota narrativa'}
+                      {(ep.panelCount ?? 0) > 0
+                        ? `${ep.panelCount} ${ep.panelCount === 1 ? 'panel 9:16' : 'paneles 9:16'}`
+                        : ep.pageUrls.length > 0
+                          ? `${ep.pageUrls.length} ${ep.pageUrls.length === 1 ? 'página 9:16' : 'páginas 9:16'}`
+                          : ep.body
+                            ? 'Capítulo de texto'
+                            : 'Lectura'}
                     </p>
                   </div>
                   <ChevronRight className="w-5 h-5 text-[#B0B7CF] shrink-0" />

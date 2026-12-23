@@ -12,6 +12,10 @@ export const COMIC_GENRES = [
 
 export type ComicGenre = (typeof COMIC_GENRES)[number];
 
+export type WorkFormat = 'text' | 'comicart';
+
+export type TextAlignment = 'left' | 'center' | 'right';
+
 export type ComicStatus = 'draft' | 'published';
 
 export type AppView =
@@ -63,6 +67,7 @@ export interface ComicWork {
   title: string;
   synopsis: string;
   genre: ComicGenre;
+  format?: WorkFormat;
   status: ComicStatus;
   language: string;
   coverUrl: string;
@@ -78,9 +83,33 @@ export interface ComicEpisode {
   number: number;
   title: string;
   notes: string;
+  body?: string;
+  alignment?: TextAlignment;
+  panelCount?: number;
   pageUrls: string[];
   createdAt?: unknown;
   updatedAt?: unknown;
+}
+
+export interface ComicPanel {
+  panelId: string;
+  episodeId: string;
+  comicId: string;
+  authorId: string;
+  order: number;
+  imageUrl: string;
+  caption: string;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export interface DraftPanelItem {
+  localId: string;
+  imageUrl: string;
+  caption: string;
+  originalWidth?: number;
+  originalHeight?: number;
+  isNearNineBySixteen?: boolean;
 }
 
 export interface ShowcaseSlide {
@@ -120,7 +149,11 @@ export const LIMITS = {
   titleMax: 100,
   synopsisMin: 10,
   synopsisMax: 1200,
-  coverUrlMax: 180000,
+  coverUrlMax: 200000,
+  panelImageMax: 200000,
+  panelCaptionMax: 200,
+  maxPanelsPerEpisode: 15,
+  episodeBodyMax: 12000,
   episodePageUrlMax: 500,
   languageMin: 2,
   languageMax: 10,

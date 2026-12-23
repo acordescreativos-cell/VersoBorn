@@ -23,10 +23,14 @@ import {
   type AuthorProfile,
   type ComicEpisode,
   type ComicGenre,
+  type ComicPanel,
   type ComicStatus,
   type ComicWork,
+  type DraftPanelItem,
   type FavoriteComic,
   type ReaderProfile,
+  type TextAlignment,
+  type WorkFormat,
 } from '../types';
 
 export function generateSafeId(prefix: string): string {
@@ -301,7 +305,7 @@ export async function removeFavoriteComic(readerId: string, comicId: string): Pr
   }
 }
 
-// === Comics ===
+// === Comics & Text Stories ===
 export async function fetchPublishedComics(maxItems = 50): Promise<ComicWork[]> {
   const path = 'comics';
   try {
@@ -340,6 +344,7 @@ export interface SaveComicInput {
   title: string;
   synopsis: string;
   genre: ComicGenre;
+  format: WorkFormat;
   status: ComicStatus;
   language?: string;
   coverUrl: string;
@@ -374,6 +379,7 @@ export async function saveComic(input: SaveComicInput): Promise<ComicWork> {
         title,
         synopsis,
         genre: input.genre,
+        format: input.format,
         status: input.status,
         language,
         coverUrl,
@@ -388,6 +394,7 @@ export async function saveComic(input: SaveComicInput): Promise<ComicWork> {
         title,
         synopsis,
         genre: input.genre,
+        format: input.format,
         status: input.status,
         language,
         coverUrl,
@@ -403,6 +410,7 @@ export async function saveComic(input: SaveComicInput): Promise<ComicWork> {
       title,
       synopsis,
       genre: input.genre,
+      format: input.format,
       status: input.status,
       language,
       coverUrl,
@@ -437,12 +445,32 @@ export async function fetchComicEpisodes(comicId: string): Promise<ComicEpisode[
   }
 }
 
+export async function fetchEpisodePanels(
+  comicId: string,
+  episodeId: string,
+): Promise<ComicPanel[]> {
+  const path = `comics/${comicId}/episodes/${episodeId}/panels`;
+  try {
+    const q = query(
+      collection(db, 'comics', comicId, 'episodes', episodeId, 'panels'),
+      orderBy('order', 'asc'),
+      limit(LIMITS.maxPanelsPerEpisode),
+    );
+    const snap = await getDocs(q);
+    return snap.docs.map((d) => d.data() as ComicPanel);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
 export interface CreateEpisodeInput {
   comicId: string;
   authorId: string;
   number: number;
   title: string;
   notes: string;
+  body?: string;
+  alignment?: TextAlignment;
   pageUrls: string[];
   currentEpisodeCount: number;
 }
@@ -450,6 +478,8 @@ export interface CreateEpisodeInput {
 export async function addComicEpisode(input: CreateEpisodeInput): Promise<ComicEpisode> {
   const title = input.title.trim().slice(0, LIMITS.titleMax);
   const notes = input.notes.trim().slice(0, LIMITS.episodeNotesMax);
+  const body = (input.body ?? '').slice(0, LIMITS.episodeBodyMax);
+  const alignment: TextAlignment = input.alignment ?? 'left';
   const cleanUrls = input.pageUrls
     .map((u) => u.trim())
     .filter(Boolean)
@@ -482,6 +512,9 @@ export async function addComicEpisode(input: CreateEpisodeInput): Promise<ComicE
       number,
       title,
       notes,
+      body,
+      alignment,
+      panelCount: 0,
       pageUrls: cleanUrls,
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
@@ -502,7 +535,305 @@ export async function addComicEpisode(input: CreateEpisodeInput): Promise<ComicE
       number,
       title,
       notes,
+      body,
+      alignment,
+      panelCount: 0,
       pageUrls: cleanUrls,
+    };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export interface SaveTextStoryBundleInput {
+  author: AuthorProfile;
+  title: string;
+  synopsis: string;
+  genre: ComicGenre;
+  coverUrl: string;
+  status: ComicStatus;
+  chapterTitle: string;
+  chapterBody: string;
+  alignment: TextAlignment;
+  authorNote?: string;
+}
+
+export async function saveTextStoryBundle(
+  input: SaveTextStoryBundleInput,
+): Promise<ComicWork> {
+  const title = input.title.trim().slice(0, LIMITS.titleMax);
+  const synopsis = input.synopsis.trim().slice(0, LIMITS.synopsisMax);
+  const coverUrl = input.coverUrl.trim();
+  const chapterTitle = input.chapterTitle.trim().slice(0, LIMITS.titleMax);
+  const body = input.chapterBody.trim().slice(0, LIMITS.episodeBodyMax);
+  const notes = (input.authorNote ?? '').trim().slice(0, LIMITS.episodeNotesMax);
+
+  if (title.length < LIMITS.titleMin) {
+    throw new Error('Escribe un título para tu obra (mínimo 2 caracteres).');
+  }
+  if (synopsis.length < LIMITS.synopsisMin) {
+    throw new Error('Escribe una sinopsis de al menos 10 caracteres.');
+  }
+  if (chapterTitle.length < LIMITS.titleMin) {
+    throw new Error('Escribe un título para el capítulo 1.');
+  }
+  if (body.length < 10) {
+    throw new Error('Escribe al menos unas líneas en tu capítulo antes de guardar.');
+  }
+  const coverErr = validateOptionalImageSource(coverUrl, LIMITS.coverUrlMax, 'La portada');
+  if (coverErr) throw new Error(coverErr);
+
+  const comicId = generateSafeId('text');
+  const episodeId = generateSafeId('ep');
+  const path = `comics/${comicId}`;
+
+  try {
+    // 1. Create parent comic first so Master Gate parent exists() passes for episode write
+    await setDoc(doc(db, 'comics', comicId), {
+      comicId,
+      authorId: input.author.authorId,
+      authorName: input.author.displayName,
+      authorHandle: input.author.handle,
+      title,
+      synopsis,
+      genre: input.genre,
+      format: 'text',
+      status: input.status,
+      language: 'es',
+      coverUrl,
+      episodeCount: 1,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+
+    // 2. Save Chapter 1
+    await setDoc(doc(db, 'comics', comicId, 'episodes', episodeId), {
+      episodeId,
+      comicId,
+      authorId: input.author.authorId,
+      number: 1,
+      title: chapterTitle,
+      notes,
+      body,
+      alignment: input.alignment,
+      panelCount: 0,
+      pageUrls: [],
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+
+    return {
+      comicId,
+      authorId: input.author.authorId,
+      authorName: input.author.displayName,
+      authorHandle: input.author.handle,
+      title,
+      synopsis,
+      genre: input.genre,
+      format: 'text',
+      status: input.status,
+      language: 'es',
+      coverUrl,
+      episodeCount: 1,
+    };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export interface SaveComicArtBundleInput {
+  author: AuthorProfile;
+  title: string;
+  synopsis: string;
+  genre: ComicGenre;
+  coverUrl: string;
+  status: ComicStatus;
+  episodeTitle: string;
+  episodeNotes: string;
+  panels: DraftPanelItem[];
+}
+
+export async function saveComicArtBundle(
+  input: SaveComicArtBundleInput,
+): Promise<ComicWork> {
+  const title = input.title.trim().slice(0, LIMITS.titleMax);
+  const synopsis = input.synopsis.trim().slice(0, LIMITS.synopsisMax);
+  const episodeTitle = input.episodeTitle.trim().slice(0, LIMITS.titleMax);
+  const notes = input.episodeNotes.trim().slice(0, LIMITS.episodeNotesMax);
+  const panels = input.panels.slice(0, LIMITS.maxPanelsPerEpisode);
+
+  if (title.length < LIMITS.titleMin) {
+    throw new Error('Escribe un título para tu ComicArt (mínimo 2 caracteres).');
+  }
+  if (synopsis.length < LIMITS.synopsisMin) {
+    throw new Error('Escribe una sinopsis de al menos 10 caracteres.');
+  }
+  if (episodeTitle.length < LIMITS.titleMin) {
+    throw new Error('Escribe un título para el primer capítulo.');
+  }
+  if (panels.length === 0) {
+    throw new Error('Sube al menos 1 panel 9:16 (JPG o PNG) para publicar tu ComicArt.');
+  }
+
+  // Default cover to the first 9:16 panel if no custom cover was chosen
+  const coverUrl = (input.coverUrl.trim() || panels[0].imageUrl).slice(0, LIMITS.coverUrlMax);
+  const coverErr = validateOptionalImageSource(coverUrl, LIMITS.coverUrlMax, 'La portada 9:16');
+  if (coverErr) throw new Error(coverErr);
+
+  const comicId = generateSafeId('comic');
+  const episodeId = generateSafeId('ep');
+  const path = `comics/${comicId}`;
+
+  try {
+    // 1. Create parent comic first so Master Gate parent exists() passes for episode & panels
+    await setDoc(doc(db, 'comics', comicId), {
+      comicId,
+      authorId: input.author.authorId,
+      authorName: input.author.displayName,
+      authorHandle: input.author.handle,
+      title,
+      synopsis,
+      genre: input.genre,
+      format: 'comicart',
+      status: input.status,
+      language: 'es',
+      coverUrl,
+      episodeCount: 1,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+
+    // 2. Create Episode 1
+    await setDoc(doc(db, 'comics', comicId, 'episodes', episodeId), {
+      episodeId,
+      comicId,
+      authorId: input.author.authorId,
+      number: 1,
+      title: episodeTitle,
+      notes,
+      body: '',
+      alignment: 'left',
+      panelCount: panels.length,
+      pageUrls: [],
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+
+    // 3. Batch-write ordered 9:16 JPG/PNG panel docs into subcollection
+    const batch = writeBatch(db);
+    panels.forEach((panel, index) => {
+      const panelId = generateSafeId(`p${index + 1}`);
+      batch.set(doc(db, 'comics', comicId, 'episodes', episodeId, 'panels', panelId), {
+        panelId,
+        episodeId,
+        comicId,
+        authorId: input.author.authorId,
+        order: index + 1,
+        imageUrl: panel.imageUrl,
+        caption: panel.caption.trim().slice(0, LIMITS.panelCaptionMax),
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    });
+    await batch.commit();
+
+    return {
+      comicId,
+      authorId: input.author.authorId,
+      authorName: input.author.displayName,
+      authorHandle: input.author.handle,
+      title,
+      synopsis,
+      genre: input.genre,
+      format: 'comicart',
+      status: input.status,
+      language: 'es',
+      coverUrl,
+      episodeCount: 1,
+    };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function addComicArtEpisodeWithPanels(input: {
+  comicId: string;
+  authorId: string;
+  number: number;
+  title: string;
+  notes: string;
+  panels: DraftPanelItem[];
+  currentEpisodeCount: number;
+}): Promise<ComicEpisode> {
+  const title = input.title.trim().slice(0, LIMITS.titleMax);
+  const notes = input.notes.trim().slice(0, LIMITS.episodeNotesMax);
+  const panels = input.panels.slice(0, LIMITS.maxPanelsPerEpisode);
+
+  if (title.length < LIMITS.titleMin) {
+    throw new Error('Escribe el título del capítulo.');
+  }
+  if (panels.length === 0) {
+    throw new Error('Sube al menos 1 panel 9:16 (JPG o PNG).');
+  }
+
+  const number = Math.max(
+    LIMITS.episodeNumberMin,
+    Math.min(LIMITS.episodeNumberMax, Math.floor(input.number)),
+  );
+  const episodeId = generateSafeId('ep');
+  const path = `comics/${input.comicId}/episodes/${episodeId}`;
+
+  try {
+    await setDoc(doc(db, 'comics', input.comicId, 'episodes', episodeId), {
+      episodeId,
+      comicId: input.comicId,
+      authorId: input.authorId,
+      number,
+      title,
+      notes,
+      body: '',
+      alignment: 'left',
+      panelCount: panels.length,
+      pageUrls: [],
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+
+    const batch = writeBatch(db);
+    panels.forEach((panel, idx) => {
+      const panelId = generateSafeId(`p${idx + 1}`);
+      batch.set(doc(db, 'comics', input.comicId, 'episodes', episodeId, 'panels', panelId), {
+        panelId,
+        episodeId,
+        comicId: input.comicId,
+        authorId: input.authorId,
+        order: idx + 1,
+        imageUrl: panel.imageUrl,
+        caption: panel.caption.trim().slice(0, LIMITS.panelCaptionMax),
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    });
+
+    const nextCount = Math.min(LIMITS.episodeNumberMax, Math.max(0, input.currentEpisodeCount) + 1);
+    batch.update(doc(db, 'comics', input.comicId), {
+      episodeCount: nextCount,
+      updatedAt: serverTimestamp(),
+    });
+
+    await batch.commit();
+
+    return {
+      episodeId,
+      comicId: input.comicId,
+      authorId: input.authorId,
+      number,
+      title,
+      notes,
+      body: '',
+      alignment: 'left',
+      panelCount: panels.length,
+      pageUrls: [],
     };
   } catch (error) {
     handleFirestoreError(error, OperationType.CREATE, path);
