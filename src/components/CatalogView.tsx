@@ -10,6 +10,7 @@ interface CatalogViewProps {
   onSelectComic: (comic: ComicWork) => void;
   onOpenReaderProfile: () => void;
   hasReaderProfile: boolean;
+  hasUnreadNotifications?: boolean;
   favoriteIds: Set<string>;
   onToggleFavorite: (comic: ComicWork) => void;
 }
@@ -21,6 +22,7 @@ export function CatalogView({
   onSelectComic,
   onOpenReaderProfile,
   hasReaderProfile,
+  hasUnreadNotifications = false,
   favoriteIds,
   onToggleFavorite,
 }: CatalogViewProps) {
@@ -77,10 +79,16 @@ export function CatalogView({
           <button
             type="button"
             onClick={onOpenReaderProfile}
-            className="min-h-[40px] px-3.5 rounded-lg bg-[#E63946] hover:bg-[#F04855] text-white text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer inline-flex items-center gap-1.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
+            className="relative min-h-[40px] px-3.5 rounded-lg bg-[#E63946] hover:bg-[#F04855] text-white text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer inline-flex items-center gap-1.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
           >
             <User className="w-3.5 h-3.5" />
             <span>{hasReaderProfile ? 'Mi perfil' : 'Registrarse'}</span>
+            {hasUnreadNotifications && (
+              <span
+                aria-label="Tienes nuevas notificaciones"
+                className="w-2 h-2 rounded-full bg-[#F4C96B] ring-2 ring-[#E63946] shrink-0"
+              />
+            )}
           </button>
         </div>
 

@@ -4,10 +4,14 @@ import { doc, getDoc } from 'firebase/firestore';
 import { auth, db } from './firebase';
 import {
   addFavoriteComic,
+  fetchAuthorNotifications,
   fetchAuthorProfile,
   fetchFavoriteComics,
+  fetchFollowedAuthors,
   fetchReaderProfile,
+  followAuthor,
   removeFavoriteComic,
+  unfollowAuthor,
 } from './services/comicService';
 import type { AppView, AuthorProfile, ComicWork, ReaderProfile } from './types';
 import { ErrorBoundary } from './components/ErrorBoundary';
@@ -27,13 +31,17 @@ function AppShell() {
   const [checkingAuthorProfile, setCheckingAuthorProfile] = useState(false);
   const [readerProfile, setReaderProfile] = useState<ReaderProfile | null>(null);
   const [favoriteIds, setFavoriteIds] = useState<Set<string>>(new Set());
+  const [followedAuthorIds, setFollowedAuthorIds] = useState<Set<string>>(new Set());
+  const [unreadNotificationsCount, setUnreadNotificationsCount] = useState(0);
   const [selectedComic, setSelectedComic] = useState<ComicWork | null>(null);
   const [readerReturnView, setReaderReturnView] = useState<AppView>('catalog');
   const [pendingFavoriteComic, setPendingFavoriteComic] = useState<ComicWork | null>(null);
+  const [pendingFollowAuthor, setPendingFollowAuthor] = useState<AuthorProfile | null>(null);
   const [readerProfileReturnView, setReaderProfileReturnView] = useState<AppView>('catalog');
   const [toastMsg, setToastMsg] = useState<string | null>(null);
 
   const pendingFavoriteRef = useRef<ComicWork | null>(null);
+  const pendingFollowRef = useRef<AuthorProfile | null>(null);
   const returnViewRef = useRef<AppView>('catalog');
   const toastTimerRef = useRef<number | null>(null);
 
@@ -84,6 +92,60 @@ function AppShell() {
     window.scrollTo({ top: 0, left: 0, behavior: 'auto' });
   };
 
+  const loadFollowsAndUnread = async (uid: string): Promise<Set<string>> => {
+    const followed = await fetchFollowedAuthors(uid).catch(() => []);
+    const nextFollowIds = new Set(followed.map((f) => f.authorId));
+    setFollowedAuthorIds(nextFollowIds);
+
+    if (followed.length === 0) {
+      setUnreadNotificationsCount(0);
+      return nextFollowIds;
+    }
+
+    const lastSeenByAuthor = new Map<string, number>();
+    for (const f of followed) {
+      const seenSec = (f.lastSeenAt as { seconds?: number } | undefined)?.seconds ?? 0;
+      const followedSec = (f.followedAt as { seconds?: number } | undefined)?.seconds ?? 0;
+      lastSeenByAuthor.set(f.authorId, Math.max(seenSec, followedSec));
+    }
+
+    const updates = await fetchAuthorNotifications(followed.map((f) => f.authorId)).catch(() => []);
+    const unread = updates.filter((u) => {
+      const createdSec = (u.createdAt as { seconds?: number } | undefined)?.seconds ?? 0;
+      const seenSec = lastSeenByAuthor.get(u.authorId) ?? 0;
+      return createdSec > seenSec;
+    }).length;
+    setUnreadNotificationsCount(unread);
+    return nextFollowIds;
+  };
+
+  const completePendingFollow = async (uid: string, currentFollowIds: Set<string>) => {
+    const target = pendingFollowRef.current;
+    if (!target) return;
+    pendingFollowRef.current = null;
+    setPendingFollowAuthor(null);
+
+    const dest = returnViewRef.current;
+    if (!currentFollowIds.has(target.authorId)) {
+      try {
+        await followAuthor(uid, target);
+        setFollowedAuthorIds((prev) => {
+          const next = new Set(prev);
+          next.add(target.authorId);
+          return next;
+        });
+        showToast(`Ahora sigues a ${target.displayName}. Te avisaremos de sus novedades.`);
+      } catch {
+        showToast('No pudimos seguir al autor. Inténtalo de nuevo.');
+      }
+    } else {
+      showToast(`Ya sigues a ${target.displayName}`);
+    }
+
+    setView(dest);
+    window.scrollTo({ top: 0, left: 0, behavior: 'auto' });
+  };
+
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, (firebaseUser) => {
       setUser(firebaseUser);
@@ -92,6 +154,8 @@ function AppShell() {
         setCheckingAuthorProfile(false);
         setReaderProfile(null);
         setFavoriteIds(new Set());
+        setFollowedAuthorIds(new Set());
+        setUnreadNotificationsCount(0);
         return;
       }
       setCheckingAuthorProfile(true);
@@ -104,14 +168,21 @@ function AppShell() {
           setAuthorProfile(author);
           setReaderProfile(reader);
           if (reader) {
-            const favs = await fetchFavoriteComics(firebaseUser.uid).catch(() => []);
+            const [favs, nextFollowIds] = await Promise.all([
+              fetchFavoriteComics(firebaseUser.uid).catch(() => []),
+              loadFollowsAndUnread(firebaseUser.uid),
+            ]);
             const nextIds = new Set(favs.map((f) => f.comicId));
             setFavoriteIds(nextIds);
             if (pendingFavoriteRef.current) {
               await completePendingFavorite(firebaseUser.uid, nextIds);
+            } else if (pendingFollowRef.current) {
+              await completePendingFollow(firebaseUser.uid, nextFollowIds);
             }
           } else {
             setFavoriteIds(new Set());
+            setFollowedAuthorIds(new Set());
+            setUnreadNotificationsCount(0);
           }
         } catch {
           // Leave signed-in user able to register
@@ -157,6 +228,8 @@ function AppShell() {
 
   const handleToggleFavorite = async (comic: ComicWork) => {
     if (!user || !readerProfile) {
+      pendingFollowRef.current = null;
+      setPendingFollowAuthor(null);
       pendingFavoriteRef.current = comic;
       returnViewRef.current = view;
       setPendingFavoriteComic(comic);
@@ -188,6 +261,43 @@ function AppShell() {
     }
   };
 
+  const handleToggleFollowAuthor = async (author: AuthorProfile) => {
+    if (!user || !readerProfile) {
+      pendingFavoriteRef.current = null;
+      setPendingFavoriteComic(null);
+      pendingFollowRef.current = author;
+      returnViewRef.current = view;
+      setPendingFollowAuthor(author);
+      setReaderProfileReturnView(view);
+      navigate('reader-profile');
+      return;
+    }
+
+    const exists = followedAuthorIds.has(author.authorId);
+    const next = new Set(followedAuthorIds);
+    if (exists) {
+      next.delete(author.authorId);
+      setFollowedAuthorIds(next);
+      try {
+        await unfollowAuthor(user.uid, author.authorId);
+        showToast(`Dejaste de seguir a ${author.displayName}`);
+      } catch {
+        setFollowedAuthorIds(new Set(followedAuthorIds));
+        showToast('No pudimos actualizar tu suscripción.');
+      }
+    } else {
+      next.add(author.authorId);
+      setFollowedAuthorIds(next);
+      try {
+        await followAuthor(user.uid, author);
+        showToast(`Ahora sigues a ${author.displayName}. Te avisaremos de sus novedades.`);
+      } catch {
+        setFollowedAuthorIds(new Set(followedAuthorIds));
+        showToast('No pudimos seguir al autor. Inténtalo de nuevo.');
+      }
+    }
+  };
+
   return (
     <div className="relative min-h-[100dvh] w-full overflow-x-clip bg-[#090B14] text-[#F9F4E8]">
       <AtmosphereParticles />
@@ -207,6 +317,7 @@ function AppShell() {
           onSelectComic={(comic) => handleOpenReader(comic, 'catalog')}
           onOpenReaderProfile={() => navigate('reader-profile')}
           hasReaderProfile={Boolean(user && readerProfile)}
+          hasUnreadNotifications={unreadNotificationsCount > 0}
           favoriteIds={favoriteIds}
           onToggleFavorite={(comic) => void handleToggleFavorite(comic)}
         />
@@ -217,20 +328,28 @@ function AppShell() {
           user={user}
           profile={readerProfile}
           pendingFavoriteTitle={pendingFavoriteComic?.title ?? null}
+          pendingFollowAuthorName={pendingFollowAuthor?.displayName ?? null}
           backLabel={readerProfileReturnView === 'reader' ? 'Volver' : 'Catálogo'}
           onBack={() => {
             pendingFavoriteRef.current = null;
+            pendingFollowRef.current = null;
             setPendingFavoriteComic(null);
+            setPendingFollowAuthor(null);
             navigate(readerProfileReturnView);
           }}
           onProfileSaved={(profile) => {
             setReaderProfile(profile);
             void (async () => {
-              const favs = await fetchFavoriteComics(profile.readerId).catch(() => []);
+              const [favs, nextFollowIds] = await Promise.all([
+                fetchFavoriteComics(profile.readerId).catch(() => []),
+                loadFollowsAndUnread(profile.readerId),
+              ]);
               const nextIds = new Set(favs.map((f) => f.comicId));
               setFavoriteIds(nextIds);
               if (pendingFavoriteRef.current) {
                 await completePendingFavorite(profile.readerId, nextIds);
+              } else if (pendingFollowRef.current) {
+                await completePendingFollow(profile.readerId, nextFollowIds);
               }
             })();
           }}
@@ -238,8 +357,12 @@ function AppShell() {
             setReaderProfile(null);
             setAuthorProfile(null);
             setFavoriteIds(new Set());
+            setFollowedAuthorIds(new Set());
+            setUnreadNotificationsCount(0);
             pendingFavoriteRef.current = null;
+            pendingFollowRef.current = null;
             setPendingFavoriteComic(null);
+            setPendingFollowAuthor(null);
             navigate('catalog');
           }}
           onFavoriteRemoved={(comicId) => {
@@ -249,6 +372,14 @@ function AppShell() {
               return next;
             });
           }}
+          onAuthorUnfollowed={(authorId) => {
+            setFollowedAuthorIds((prev) => {
+              const next = new Set(prev);
+              next.delete(authorId);
+              return next;
+            });
+          }}
+          onNotificationsSeen={() => setUnreadNotificationsCount(0)}
           onOpenComicById={(comicId) => void handleOpenComicById(comicId)}
         />
       )}
@@ -284,6 +415,8 @@ function AppShell() {
             setAuthorProfile(null);
             setReaderProfile(null);
             setFavoriteIds(new Set());
+            setFollowedAuthorIds(new Set());
+            setUnreadNotificationsCount(0);
             navigate('home');
           }}
           onPreviewComic={(comic) => handleOpenReader(comic, 'studio')}
@@ -310,6 +443,9 @@ function AppShell() {
           onGoHome={() => navigate('home')}
           isFavorite={favoriteIds.has(selectedComic.comicId)}
           onToggleFavorite={(comic) => void handleToggleFavorite(comic)}
+          isFollowingAuthor={followedAuthorIds.has(selectedComic.authorId)}
+          onToggleFollowAuthor={(author) => void handleToggleFollowAuthor(author)}
+          onSelectComic={(nextComic) => handleOpenReader(nextComic, readerReturnView)}
         />
       )}
       {toastMsg && (

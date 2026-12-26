@@ -21,6 +21,8 @@ import {
   ID_PATTERN,
   LIMITS,
   type AuthorProfile,
+  type AuthorUpdate,
+  type AuthorUpdateType,
   type ComicEpisode,
   type ComicGenre,
   type ComicPanel,
@@ -28,6 +30,7 @@ import {
   type ComicWork,
   type DraftPanelItem,
   type FavoriteComic,
+  type FollowedAuthor,
   type ReaderProfile,
   type TextAlignment,
   type WorkFormat,
@@ -305,6 +308,182 @@ export async function removeFavoriteComic(readerId: string, comicId: string): Pr
   }
 }
 
+// === Following Authors & In-Profile Notifications ===
+export async function fetchFollowedAuthors(readerId: string): Promise<FollowedAuthor[]> {
+  if (!ID_PATTERN.test(readerId)) return [];
+  const path = `readers/${readerId}/following`;
+  try {
+    const q = query(collection(db, 'readers', readerId, 'following'), limit(50));
+    const snap = await getDocs(q);
+    return snap.docs.map((d) => d.data() as FollowedAuthor);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+export async function followAuthor(
+  readerId: string,
+  author: Pick<AuthorProfile, 'authorId' | 'displayName' | 'handle' | 'photoUrl'>,
+): Promise<FollowedAuthor> {
+  const path = `readers/${readerId}/following/${author.authorId}`;
+  const rawPhoto = (author.photoUrl ?? '').trim().slice(0, LIMITS.avatarMax);
+  const safePhoto =
+    rawPhoto && (HTTPS_URL_PATTERN.test(rawPhoto) || DATA_IMAGE_PATTERN.test(rawPhoto))
+      ? rawPhoto
+      : '';
+  const safeDisplayName =
+    author.displayName.trim().slice(0, LIMITS.displayNameMax) || 'Autor';
+  const safeHandle = author.handle.trim().replace(/[^a-zA-Z0-9_-]/g, '').slice(0, LIMITS.handleMax);
+
+  const followData: FollowedAuthor = {
+    authorId: author.authorId,
+    readerId,
+    displayName: safeDisplayName.length >= LIMITS.displayNameMin ? safeDisplayName : 'Autor VB',
+    handle: safeHandle.length >= LIMITS.handleMin ? safeHandle : 'autor_vb',
+    photoUrl: safePhoto,
+  };
+
+  try {
+    await setDoc(doc(db, 'readers', readerId, 'following', author.authorId), {
+      ...followData,
+      followedAt: serverTimestamp(),
+      lastSeenAt: serverTimestamp(),
+    });
+    return followData;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function unfollowAuthor(readerId: string, authorId: string): Promise<void> {
+  const path = `readers/${readerId}/following/${authorId}`;
+  try {
+    await deleteDoc(doc(db, 'readers', readerId, 'following', authorId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export async function markFollowedAuthorsSeen(
+  readerId: string,
+  authorIds: string[],
+): Promise<void> {
+  const validIds = Array.from(new Set(authorIds)).filter((id) => ID_PATTERN.test(id)).slice(0, 50);
+  if (validIds.length === 0) return;
+  const path = `readers/${readerId}/following`;
+  try {
+    const batch = writeBatch(db);
+    for (const authorId of validIds) {
+      batch.update(doc(db, 'readers', readerId, 'following', authorId), {
+        lastSeenAt: serverTimestamp(),
+      });
+    }
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+interface EmitAuthorUpdateInput {
+  authorId: string;
+  authorName: string;
+  authorHandle: string;
+  comicId: string;
+  comicTitle: string;
+  type: AuthorUpdateType;
+  chapterNumber: number;
+  chapterTitle: string;
+  coverUrl: string;
+}
+
+async function emitAuthorUpdate(input: EmitAuthorUpdateInput): Promise<void> {
+  if (!ID_PATTERN.test(input.authorId) || !ID_PATTERN.test(input.comicId)) return;
+  const updateId = generateSafeId('upd');
+  const rawCover = (input.coverUrl ?? '').trim().slice(0, LIMITS.coverUrlMax);
+  const safeCover =
+    rawCover && (HTTPS_URL_PATTERN.test(rawCover) || DATA_IMAGE_PATTERN.test(rawCover))
+      ? rawCover
+      : '';
+  const safeAuthorName = input.authorName.trim().slice(0, LIMITS.displayNameMax);
+  const safeHandle = input.authorHandle
+    .trim()
+    .replace(/[^a-zA-Z0-9_-]/g, '')
+    .slice(0, LIMITS.handleMax);
+  const safeTitle = input.comicTitle.trim().slice(0, LIMITS.titleMax);
+
+  if (
+    safeAuthorName.length < LIMITS.displayNameMin ||
+    safeHandle.length < LIMITS.handleMin ||
+    safeTitle.length < LIMITS.titleMin
+  ) {
+    return;
+  }
+
+  try {
+    await setDoc(doc(db, 'authorUpdates', updateId), {
+      updateId,
+      authorId: input.authorId,
+      authorName: safeAuthorName,
+      authorHandle: safeHandle,
+      comicId: input.comicId,
+      comicTitle: safeTitle,
+      type: input.type,
+      chapterNumber: Math.max(0, Math.min(LIMITS.episodeNumberMax, Math.floor(input.chapterNumber))),
+      chapterTitle: input.chapterTitle.trim().slice(0, LIMITS.titleMax),
+      coverUrl: safeCover,
+      createdAt: serverTimestamp(),
+    });
+  } catch {
+    // Non-blocking: never fail work/chapter publishing if notification feed write fails
+  }
+}
+
+export async function fetchAuthorNotifications(authorIds: string[]): Promise<AuthorUpdate[]> {
+  const uniqueIds = Array.from(new Set(authorIds)).filter((id) => ID_PATTERN.test(id));
+  if (uniqueIds.length === 0) return [];
+  const path = 'authorUpdates';
+  try {
+    const results: AuthorUpdate[] = [];
+    for (let i = 0; i < uniqueIds.length; i += 30) {
+      const chunk = uniqueIds.slice(i, i + 30);
+      const q = query(collection(db, path), where('authorId', 'in', chunk), limit(30));
+      const snap = await getDocs(q);
+      snap.docs.forEach((d) => {
+        results.push(d.data() as AuthorUpdate);
+      });
+    }
+    return results.sort((a, b) => {
+      const aSec = (a.createdAt as { seconds?: number } | undefined)?.seconds ?? 0;
+      const bSec = (b.createdAt as { seconds?: number } | undefined)?.seconds ?? 0;
+      return bSec - aSec;
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+export async function fetchPublishedComicsByAuthor(authorId: string): Promise<ComicWork[]> {
+  if (!ID_PATTERN.test(authorId)) return [];
+  const path = 'comics';
+  try {
+    const q = query(
+      collection(db, path),
+      where('authorId', '==', authorId),
+      where('status', '==', 'published'),
+      limit(20),
+    );
+    const snap = await getDocs(q);
+    const items = snap.docs.map((d) => d.data() as ComicWork);
+    return items.sort((a, b) => {
+      const aSec = (a.createdAt as { seconds?: number } | undefined)?.seconds ?? 0;
+      const bSec = (b.createdAt as { seconds?: number } | undefined)?.seconds ?? 0;
+      return bSec - aSec;
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
 // === Comics & Text Stories ===
 export async function fetchPublishedComics(maxItems = 50): Promise<ComicWork[]> {
   const path = 'comics';
@@ -346,6 +525,7 @@ export interface SaveComicInput {
   genre: ComicGenre;
   format: WorkFormat;
   status: ComicStatus;
+  previousStatus?: ComicStatus;
   language?: string;
   coverUrl: string;
 }
@@ -399,6 +579,20 @@ export async function saveComic(input: SaveComicInput): Promise<ComicWork> {
         language,
         coverUrl,
         updatedAt: serverTimestamp(),
+      });
+    }
+
+    if (input.status === 'published' && (isCreate || input.previousStatus === 'draft')) {
+      await emitAuthorUpdate({
+        authorId: input.author.authorId,
+        authorName: input.author.displayName,
+        authorHandle: input.author.handle,
+        comicId,
+        comicTitle: title,
+        type: 'new_work',
+        chapterNumber: 0,
+        chapterTitle: '',
+        coverUrl,
       });
     }
 
@@ -473,6 +667,11 @@ export interface CreateEpisodeInput {
   alignment?: TextAlignment;
   pageUrls: string[];
   currentEpisodeCount: number;
+  comicTitle?: string;
+  comicStatus?: ComicStatus;
+  coverUrl?: string;
+  authorName?: string;
+  authorHandle?: string;
 }
 
 export async function addComicEpisode(input: CreateEpisodeInput): Promise<ComicEpisode> {
@@ -527,6 +726,25 @@ export async function addComicEpisode(input: CreateEpisodeInput): Promise<ComicE
     });
 
     await batch.commit();
+
+    if (
+      input.comicStatus === 'published' &&
+      input.comicTitle &&
+      input.authorName &&
+      input.authorHandle
+    ) {
+      await emitAuthorUpdate({
+        authorId: input.authorId,
+        authorName: input.authorName,
+        authorHandle: input.authorHandle,
+        comicId: input.comicId,
+        comicTitle: input.comicTitle,
+        type: 'new_chapter',
+        chapterNumber: number,
+        chapterTitle: title,
+        coverUrl: input.coverUrl ?? '',
+      });
+    }
 
     return {
       episodeId,
@@ -621,6 +839,20 @@ export async function saveTextStoryBundle(
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     });
+
+    if (input.status === 'published') {
+      await emitAuthorUpdate({
+        authorId: input.author.authorId,
+        authorName: input.author.displayName,
+        authorHandle: input.author.handle,
+        comicId,
+        comicTitle: title,
+        type: 'new_work',
+        chapterNumber: 1,
+        chapterTitle,
+        coverUrl,
+      });
+    }
 
     return {
       comicId,
@@ -737,6 +969,20 @@ export async function saveComicArtBundle(
     });
     await batch.commit();
 
+    if (input.status === 'published') {
+      await emitAuthorUpdate({
+        authorId: input.author.authorId,
+        authorName: input.author.displayName,
+        authorHandle: input.author.handle,
+        comicId,
+        comicTitle: title,
+        type: 'new_work',
+        chapterNumber: 1,
+        chapterTitle: episodeTitle,
+        coverUrl,
+      });
+    }
+
     return {
       comicId,
       authorId: input.author.authorId,
@@ -764,6 +1010,11 @@ export async function addComicArtEpisodeWithPanels(input: {
   notes: string;
   panels: DraftPanelItem[];
   currentEpisodeCount: number;
+  comicTitle?: string;
+  comicStatus?: ComicStatus;
+  coverUrl?: string;
+  authorName?: string;
+  authorHandle?: string;
 }): Promise<ComicEpisode> {
   const title = input.title.trim().slice(0, LIMITS.titleMax);
   const notes = input.notes.trim().slice(0, LIMITS.episodeNotesMax);
@@ -822,6 +1073,25 @@ export async function addComicArtEpisodeWithPanels(input: {
     });
 
     await batch.commit();
+
+    if (
+      input.comicStatus === 'published' &&
+      input.comicTitle &&
+      input.authorName &&
+      input.authorHandle
+    ) {
+      await emitAuthorUpdate({
+        authorId: input.authorId,
+        authorName: input.authorName,
+        authorHandle: input.authorHandle,
+        comicId: input.comicId,
+        comicTitle: input.comicTitle,
+        type: 'new_chapter',
+        chapterNumber: number,
+        chapterTitle: title,
+        coverUrl: input.coverUrl ?? '',
+      });
+    }
 
     return {
       episodeId,

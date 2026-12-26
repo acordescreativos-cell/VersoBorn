@@ -183,6 +183,7 @@ export function AuthorStudioView({
         genre,
         format: editingComic?.format ?? 'comicart',
         status,
+        previousStatus: editingComic?.status,
         coverUrl,
       });
       setShowComicForm(false);
@@ -299,6 +300,11 @@ export function AuthorStudioView({
           alignment: epAlignment,
           pageUrls: [],
           currentEpisodeCount: episodes.length,
+          comicTitle: activeComicForEpisodes.title,
+          comicStatus: activeComicForEpisodes.status,
+          coverUrl: activeComicForEpisodes.coverUrl,
+          authorName: author.displayName,
+          authorHandle: author.handle,
         });
       } else if (epPanels.length > 0) {
         created = await addComicArtEpisodeWithPanels({
@@ -309,6 +315,11 @@ export function AuthorStudioView({
           notes: epNotes,
           panels: epPanels,
           currentEpisodeCount: episodes.length,
+          comicTitle: activeComicForEpisodes.title,
+          comicStatus: activeComicForEpisodes.status,
+          coverUrl: activeComicForEpisodes.coverUrl,
+          authorName: author.displayName,
+          authorHandle: author.handle,
         });
       } else {
         const urls = epUrlsText
@@ -323,6 +334,11 @@ export function AuthorStudioView({
           notes: epNotes,
           pageUrls: urls,
           currentEpisodeCount: episodes.length,
+          comicTitle: activeComicForEpisodes.title,
+          comicStatus: activeComicForEpisodes.status,
+          coverUrl: activeComicForEpisodes.coverUrl,
+          authorName: author.displayName,
+          authorHandle: author.handle,
         });
       }
       const updated = [...episodes, created].sort((a, b) => a.number - b.number);

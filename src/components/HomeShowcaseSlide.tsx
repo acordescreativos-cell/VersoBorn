@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { BookOpen, ChevronLeft, ChevronRight, Feather, Pause, Play } from 'lucide-react';
 import { SHOWCASE_SLIDES } from '../data/showcase';
+import type { ShowcaseSlide } from '../types';
 import { CoverArtwork } from './CoverArtwork';
 import { VersoBornLogo } from './VersoBornLogo';
 
@@ -11,7 +12,96 @@ interface HomeShowcaseSlideProps {
   onOpenStudio: () => void;
 }
 
-const SLIDE_DURATION_MS = 6000;
+const SLIDE_DURATION_MS = 6500;
+
+function FeaturedCoversGallery({
+  covers,
+  signature,
+  compact = false,
+}: {
+  covers: NonNullable<ShowcaseSlide['galleryCovers']>;
+  signature?: string;
+  compact?: boolean;
+}) {
+  const left = covers[0];
+  const center = covers[1];
+  const right = covers[2];
+  const accent = covers[3];
+
+  return (
+    <div
+      className={`relative flex flex-col items-center justify-center w-full select-none ${
+        compact ? 'py-2' : 'py-4'
+      }`}
+    >
+      {/* Subtle warm starlight halo behind the gallery */}
+      <div
+        className="pointer-events-none absolute w-72 h-72 rounded-full bg-[radial-gradient(circle,rgba(244,201,107,0.22),rgba(220,50,60,0.12)_50%,transparent_75%)] blur-2xl"
+        aria-hidden="true"
+      />
+
+      <div
+        className={`relative flex items-center justify-center ${
+          compact ? 'h-[280px] sm:h-[330px] w-full max-w-[360px]' : 'h-[400px] xl:h-[460px] w-full max-w-[460px]'
+        }`}
+      >
+        {/* Top-rear subtle cover (El Imperio Central) */}
+        {accent && (
+          <div
+            className={`absolute top-0 right-[12%] aspect-[2/3] rounded-xl overflow-hidden shadow-2xl ring-1 ring-[#F4C96B]/20 opacity-75 rotate-[8deg] -translate-y-2 ${
+              compact ? 'w-[100px]' : 'w-[140px] xl:w-[155px]'
+            }`}
+          >
+            <img
+              src={accent.src}
+              alt={accent.title}
+              className="w-full h-full object-cover"
+            />
+          </div>
+        )}
+
+        {/* Left wing cover (NECHI) */}
+        {left && (
+          <div
+            className={`absolute left-[4%] bottom-[12%] aspect-[2/3] rounded-xl overflow-hidden shadow-[0_18px_40px_rgba(0,0,0,0.75)] ring-1 ring-[#F4C96B]/25 -rotate-[11deg] z-10 ${
+              compact ? 'w-[116px] sm:w-[132px]' : 'w-[160px] xl:w-[180px]'
+            }`}
+          >
+            <img src={left.src} alt={left.title} className="w-full h-full object-cover" />
+          </div>
+        )}
+
+        {/* Right wing cover (OKISEU) */}
+        {right && (
+          <div
+            className={`absolute right-[4%] bottom-[10%] aspect-[2/3] rounded-xl overflow-hidden shadow-[0_18px_40px_rgba(0,0,0,0.75)] ring-1 ring-[#F4C96B]/25 rotate-[10deg] z-10 ${
+              compact ? 'w-[116px] sm:w-[132px]' : 'w-[160px] xl:w-[180px]'
+            }`}
+          >
+            <img src={right.src} alt={right.title} className="w-full h-full object-cover" />
+          </div>
+        )}
+
+        {/* Center hero cover (Lord HAUD) */}
+        {center && (
+          <div
+            className={`relative aspect-[2/3] rounded-2xl overflow-hidden shadow-[0_26px_65px_rgba(0,0,0,0.88)] ring-2 ring-[#F4C96B]/55 z-20 ${
+              compact ? 'w-[150px] sm:w-[172px]' : 'w-[210px] xl:w-[235px]'
+            }`}
+          >
+            <img src={center.src} alt={center.title} className="w-full h-full object-cover" />
+          </div>
+        )}
+      </div>
+
+      {signature && (
+        <p className="relative z-20 mt-2 font-display text-xs sm:text-sm tracking-[0.16em] uppercase text-[#F4C96B] drop-shadow">
+          {signature}
+        </p>
+      )}
+    </div>
+  );
+}
 
 export function HomeShowcaseSlide({
   onReadCatalog,
@@ -26,6 +116,7 @@ export function HomeShowcaseSlide({
 
   const total = SHOWCASE_SLIDES.length;
   const activeSlide = SHOWCASE_SLIDES[activeIndex];
+  const isGallerySlide = Boolean(activeSlide.galleryCovers && activeSlide.galleryCovers.length > 0);
 
   useEffect(() => {
     if (paused) return;
@@ -65,36 +156,47 @@ export function HomeShowcaseSlide({
       onTouchStart={handleTouchStart}
       onTouchMove={handleTouchMove}
       onTouchEnd={handleTouchEnd}
-      aria-label="Cómics de muestra destacados"
+      aria-label="Presentación de VersoBorn"
     >
-      {/* Full-bleed background layer: sharp edge-to-edge on mobile, atmospheric twilight blur on wide desktop */}
+      {/* Full-bleed background layer */}
       <div className="absolute inset-0">
-        {SHOWCASE_SLIDES.map((slide, idx) => (
-          <div
-            key={slide.id}
-            className={`absolute inset-0 transition-opacity duration-500 ease-out ${
-              idx === activeIndex ? 'opacity-100' : 'opacity-0 pointer-events-none'
-            }`}
-            aria-hidden={idx !== activeIndex}
-          >
-            <CoverArtwork
-              src={slide.coverUrl}
-              alt={slide.title}
-              title={slide.title}
-              author={slide.author}
-              genre={slide.genre}
-              className="object-cover object-center lg:scale-110 lg:blur-2xl lg:opacity-45"
-            />
-          </div>
-        ))}
-        {/* Measured twilight-indigo + subtle ember scrims */}
-        <div className="absolute inset-0 bg-gradient-to-b from-[#090B14]/82 via-[#090B14]/15 to-[#090B14]/96 lg:bg-gradient-to-r lg:from-[#090B14]/88 lg:via-[#090B14]/60 lg:to-[#090B14]/88" />
-        <div className="hidden lg:block absolute inset-0 bg-gradient-to-t from-[#090B14]/94 via-transparent to-[#090B14]/55" />
+        {SHOWCASE_SLIDES.map((slide, idx) => {
+          const isSlideGallery = Boolean(slide.galleryCovers && slide.galleryCovers.length > 0);
+          return (
+            <div
+              key={slide.id}
+              className={`absolute inset-0 transition-opacity duration-500 ease-out ${
+                idx === activeIndex ? 'opacity-100' : 'opacity-0 pointer-events-none'
+              }`}
+              aria-hidden={idx !== activeIndex}
+            >
+              <CoverArtwork
+                src={slide.coverUrl}
+                alt={slide.title}
+                title={slide.title}
+                author={slide.author}
+                genre={slide.genre}
+                className={`object-cover object-center ${
+                  isSlideGallery
+                    ? 'scale-110 blur-2xl opacity-35'
+                    : 'lg:scale-110 lg:blur-2xl lg:opacity-40'
+                }`}
+              />
+            </div>
+          );
+        })}
+        {/* Balanced twilight-indigo scrims for crisp readability */}
+        <div className="absolute inset-0 bg-gradient-to-b from-[#090B14]/84 via-[#090B14]/22 to-[#090B14]/96 lg:bg-gradient-to-r lg:from-[#090B14]/90 lg:via-[#090B14]/65 to-[#090B14]/90" />
+        <div className="hidden lg:block absolute inset-0 bg-gradient-to-t from-[#090B14]/95 via-transparent to-[#090B14]/55" />
       </div>
 
-      {/* Top minimal chrome: story progress bars + VersoBorn emblem */}
+      {/* Top chrome: story progress bars + VersoBorn logo */}
       <header className="relative z-20 pt-safe px-4 sm:px-8 lg:px-12 flex flex-col gap-3">
-        <div className="flex items-center gap-1.5" role="tablist" aria-label="Diapositivas de muestra">
+        <div
+          className="flex items-center gap-1.5"
+          role="tablist"
+          aria-label="Diapositivas de bienvenida"
+        >
           {SHOWCASE_SLIDES.map((slide, idx) => (
             <button
               key={slide.id}
@@ -150,31 +252,48 @@ export function HomeShowcaseSlide({
         <button
           type="button"
           onClick={goPrev}
-          aria-label="Cómic anterior"
+          aria-label="Diapositiva anterior"
           className="absolute left-0 top-0 bottom-0 w-1/5 sm:w-14 sm:left-4 lg:left-6 sm:top-1/2 sm:bottom-auto sm:-translate-y-1/2 sm:h-12 sm:w-12 flex items-center justify-center text-white/0 sm:text-[#F9F4E8]/80 sm:hover:text-[#F4C96B] sm:bg-[#111526]/60 sm:border sm:border-[#F4C96B]/25 sm:rounded-full sm:backdrop-blur-md transition-colors cursor-pointer z-20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#F4C96B]"
         >
           <ChevronLeft className="hidden sm:block w-6 h-6" />
         </button>
 
+        {/* Mobile center gallery only on Slide 04 / 04 */}
+        {isGallerySlide && activeSlide.galleryCovers && (
+          <div className="lg:hidden w-full flex items-center justify-center">
+            <FeaturedCoversGallery
+              covers={activeSlide.galleryCovers}
+              signature={activeSlide.signature}
+              compact
+            />
+          </div>
+        )}
+
+        {/* Desktop side-by-side layout */}
         <div className="hidden lg:grid lg:grid-cols-12 lg:gap-12 items-center max-w-6xl w-full mx-auto h-full py-4">
           <div className="lg:col-span-5 flex items-center justify-center h-full max-h-[68vh]">
-            <div className="relative aspect-[2/3] h-full max-h-full rounded-2xl overflow-hidden shadow-[0_24px_60px_rgba(0,0,0,0.75)] ring-1 ring-[#F4C96B]/30">
-              <CoverArtwork
-                src={activeSlide.coverUrl}
-                alt={activeSlide.title}
-                title={activeSlide.title}
-                author={activeSlide.author}
-                genre={activeSlide.genre}
-                className="object-cover"
+            {isGallerySlide && activeSlide.galleryCovers ? (
+              <FeaturedCoversGallery
+                covers={activeSlide.galleryCovers}
+                signature={activeSlide.signature}
               />
-            </div>
+            ) : (
+              <div className="relative aspect-[9/16] h-full max-h-full rounded-2xl overflow-hidden shadow-[0_24px_60px_rgba(0,0,0,0.78)] ring-1 ring-[#F4C96B]/30">
+                <CoverArtwork
+                  src={activeSlide.coverUrl}
+                  alt={activeSlide.title}
+                  title={activeSlide.title}
+                  author={activeSlide.author}
+                  genre={activeSlide.genre}
+                  className="object-cover"
+                />
+              </div>
+            )}
           </div>
 
           <div className="lg:col-span-7 flex flex-col justify-center gap-5 max-w-xl">
             <div className="flex items-center gap-2 text-sm text-[#F4C96B] tabular-nums">
               <span>{activeSlide.indexLabel}</span>
-              <span aria-hidden="true">·</span>
-              <span>Obra de muestra</span>
               <span aria-hidden="true">·</span>
               <span className="text-[#D4DAEE]">{activeSlide.genre}</span>
             </div>
@@ -185,10 +304,10 @@ export function HomeShowcaseSlide({
               className="h-[2px] w-28 rounded-full bg-gradient-to-r from-[#DC323C] via-[#F4C96B] to-transparent"
               aria-hidden="true"
             />
-            <p className="text-lg text-[#D6DCEE] leading-relaxed max-w-lg">
+            <p className="text-xl text-[#F4EFE4] leading-relaxed max-w-lg">
               {activeSlide.tagline}
             </p>
-            <p className="text-sm text-[#B0B7CF]">Por {activeSlide.author}</p>
+            <p className="text-sm text-[#B0B7CF]">{activeSlide.author}</p>
             <div className="flex items-center gap-3 pt-2">
               <button
                 type="button"
@@ -213,25 +332,26 @@ export function HomeShowcaseSlide({
         <button
           type="button"
           onClick={goNext}
-          aria-label="Siguiente cómic"
+          aria-label="Siguiente diapositiva"
           className="absolute right-0 top-0 bottom-0 w-1/5 sm:w-14 sm:right-4 lg:right-6 sm:top-1/2 sm:bottom-auto sm:-translate-y-1/2 sm:h-12 sm:w-12 flex items-center justify-center text-white/0 sm:text-[#F9F4E8]/80 sm:hover:text-[#F4C96B] sm:bg-[#111526]/60 sm:border sm:border-[#F4C96B]/25 sm:rounded-full sm:backdrop-blur-md transition-colors cursor-pointer z-20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#F4C96B]"
         >
           <ChevronRight className="hidden sm:block w-6 h-6" />
         </button>
       </div>
 
-      {/* Bottom foot (pie) — compact metadata + the TWO required mobile CTAs */}
+      {/* Bottom foot (pie) — concise onboarding message + TWO required mobile CTAs */}
       <footer className="relative z-20 px-4 pb-safe pt-6 sm:px-8 lg:px-12">
-        <div className="lg:hidden flex flex-col gap-3 max-w-md mx-auto">
-          <div className="flex flex-col gap-1 text-left">
+        <div className="lg:hidden flex flex-col gap-3.5 max-w-md mx-auto">
+          <div className="flex flex-col gap-1.5 text-left">
             <div className="flex items-center gap-2 text-xs text-[#F4C96B] tabular-nums">
               <span>{activeSlide.indexLabel}</span>
               <span aria-hidden="true">·</span>
               <span className="text-[#E4E7F5]">{activeSlide.genre}</span>
-              <span aria-hidden="true">·</span>
-              <span className="truncate text-[#C9CFE6]">{activeSlide.author}</span>
             </div>
-            <p className="text-sm text-[#F4EFE4]/95 leading-snug line-clamp-2">
+            <h2 className="font-display text-2xl font-bold text-[#F9F4E8] leading-tight vb-headline-glow">
+              {activeSlide.title}
+            </h2>
+            <p className="text-sm text-[#F4EFE4]/95 leading-snug">
               {activeSlide.tagline}
             </p>
           </div>
@@ -256,7 +376,7 @@ export function HomeShowcaseSlide({
           </div>
         </div>
 
-        {/* Desktop subtle slide thumbnail switcher */}
+        {/* Desktop subtle slide switcher */}
         <div className="hidden lg:flex items-center justify-center gap-6 pb-2">
           {SHOWCASE_SLIDES.map((slide, idx) => (
             <button

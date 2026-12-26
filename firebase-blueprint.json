@@ -72,6 +72,40 @@
       },
       "required": ["comicId", "readerId", "title", "authorName", "genre", "coverUrl", "addedAt"]
     },
+    "FollowedAuthor": {
+      "title": "FollowedAuthor",
+      "description": "Author followed by a reader to receive in-profile notifications for new works and chapters.",
+      "type": "object",
+      "properties": {
+        "authorId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "readerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "displayName": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "handle": { "type": "string", "minLength": 3, "maxLength": 40, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "photoUrl": { "type": "string", "minLength": 0, "maxLength": 60000 },
+        "followedAt": { "type": "string", "format": "date-time" },
+        "lastSeenAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["authorId", "readerId", "displayName", "handle", "photoUrl", "followedAt", "lastSeenAt"]
+    },
+    "AuthorUpdate": {
+      "title": "AuthorUpdate",
+      "description": "Public feed item (NO PII) emitted when an author publishes a new work or chapter.",
+      "type": "object",
+      "properties": {
+        "updateId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "authorId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "authorName": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "authorHandle": { "type": "string", "minLength": 3, "maxLength": 40, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "comicId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "comicTitle": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "type": { "type": "string", "enum": ["new_work", "new_chapter"] },
+        "chapterNumber": { "type": "number" },
+        "chapterTitle": { "type": "string", "minLength": 0, "maxLength": 100 },
+        "coverUrl": { "type": "string", "minLength": 0, "maxLength": 200000 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["updateId", "authorId", "authorName", "authorHandle", "comicId", "comicTitle", "type", "chapterNumber", "chapterTitle", "coverUrl", "createdAt"]
+    },
     "Comic": {
       "title": "Comic",
       "description": "Published or draft work (either text-only story or 9:16 ComicArt).",
@@ -145,6 +179,8 @@
     "/readers/{readerId}": { "schema": { "$ref": "#/entities/ReaderProfile" }, "description": "Public reader profiles with custom avatar and bio." },
     "/readers/{readerId}/private/{infoId}": { "schema": { "$ref": "#/entities/ReaderPrivateInfo" }, "description": "Private reader PII document strictly owned by the reader." },
     "/readers/{readerId}/favorites/{comicId}": { "schema": { "$ref": "#/entities/FavoriteComic" }, "description": "Saved favorite works belonging to a reader." },
+    "/readers/{readerId}/following/{authorId}": { "schema": { "$ref": "#/entities/FollowedAuthor" }, "description": "Authors followed by a reader for in-profile notifications." },
+    "/authorUpdates/{updateId}": { "schema": { "$ref": "#/entities/AuthorUpdate" }, "description": "Public activity feed of newly published works and chapters." },
     "/comics/{comicId}": { "schema": { "$ref": "#/entities/Comic" }, "description": "Text stories and 9:16 ComicArt works." },
     "/comics/{comicId}/episodes/{episodeId}": { "schema": { "$ref": "#/entities/Episode" }, "description": "Episodes/chapters belonging to a work." },
     "/comics/{comicId}/episodes/{episodeId}/panels/{panelId}": { "schema": { "$ref": "#/entities/ComicPanel" }, "description": "Ordered 9:16 JPG/PNG panel images for ComicArt episodes." }

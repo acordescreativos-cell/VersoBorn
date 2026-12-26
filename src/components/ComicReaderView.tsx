@@ -4,11 +4,11 @@ import {
   BookOpen,
   ChevronLeft,
   ChevronRight,
-  ExternalLink,
   Heart,
   Home,
   List,
   Share2,
+  UserCheck,
   UserPlus,
   X,
 } from 'lucide-react';
@@ -19,6 +19,7 @@ import {
 } from '../services/comicService';
 import { paginateStoryText } from '../utils/textPagination';
 import type { AuthorProfile, ComicEpisode, ComicPanel, ComicWork } from '../types';
+import { AuthorProfileSheet } from './AuthorProfileSheet';
 import { CoverArtwork } from './CoverArtwork';
 import { RichTextRenderer } from './RichTextRenderer';
 import { SocialShareBar } from './SocialShareBar';
@@ -30,6 +31,9 @@ interface ComicReaderViewProps {
   onGoHome: () => void;
   isFavorite: boolean;
   onToggleFavorite: (comic: ComicWork) => void;
+  isFollowingAuthor: boolean;
+  onToggleFollowAuthor: (author: AuthorProfile) => void;
+  onSelectComic?: (comic: ComicWork) => void;
 }
 
 type ReaderPage =
@@ -116,6 +120,9 @@ export function ComicReaderView({
   onGoHome,
   isFavorite,
   onToggleFavorite,
+  isFollowingAuthor,
+  onToggleFollowAuthor,
+  onSelectComic,
 }: ComicReaderViewProps) {
   const [episodes, setEpisodes] = useState<ComicEpisode[]>([]);
   const [authorProfile, setAuthorProfile] = useState<AuthorProfile | null>(null);
@@ -131,6 +138,7 @@ export function ComicReaderView({
 
   // Single-tap floating HUD controls
   const [showHud, setShowHud] = useState(false);
+  const [showAuthorSheet, setShowAuthorSheet] = useState(false);
   const [showChaptersSheet, setShowChaptersSheet] = useState(false);
   const [showShareSheet, setShowShareSheet] = useState(false);
 
@@ -219,6 +227,7 @@ export function ComicReaderView({
     setCurlSync(null);
     setCurrentIndex(0);
     setShowHud(false);
+    setShowAuthorSheet(false);
     setShowChaptersSheet(false);
     setShowShareSheet(false);
     setPanelsByEpisode({});
@@ -463,10 +472,23 @@ export function ComicReaderView({
     [safeIndex, pages.length, dismissSwipeHint, setCurlSync, animateCurlTo],
   );
 
+  const resolvedAuthor = useMemo<AuthorProfile>(
+    () =>
+      authorProfile ?? {
+        authorId: comic.authorId,
+        displayName: comic.authorName,
+        handle: comic.authorHandle,
+        bio: '',
+        photoUrl: '',
+      },
+    [authorProfile, comic.authorId, comic.authorName, comic.authorHandle],
+  );
+
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (showChaptersSheet || showShareSheet) {
+      if (showAuthorSheet || showChaptersSheet || showShareSheet) {
         if (e.key === 'Escape') {
+          setShowAuthorSheet(false);
           setShowChaptersSheet(false);
           setShowShareSheet(false);
         }
@@ -484,7 +506,7 @@ export function ComicReaderView({
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [turnPageWithCurl, showChaptersSheet, showShareSheet]);
+  }, [turnPageWithCurl, showAuthorSheet, showChaptersSheet, showShareSheet]);
 
   const jumpToEpisode = (episode: ComicEpisode) => {
     cancelAnimation();
@@ -500,7 +522,7 @@ export function ComicReaderView({
 
   // === 1:1 Pointer / Touch Gesture Handlers (Mouse & Finger both control the exact paper fold!) ===
   const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (showChaptersSheet || showShareSheet) return;
+    if (showAuthorSheet || showChaptersSheet || showShareSheet) return;
     if ((e.target as HTMLElement).closest('[data-reader-control="true"]')) return;
     // Only primary mouse button on desktop
     if (e.pointerType === 'mouse' && e.button !== 0) return;
@@ -817,18 +839,26 @@ export function ComicReaderView({
               <span>{isFavorite ? 'En tus favoritos' : 'Añadir a favoritos'}</span>
             </button>
 
-            {authorProfile?.socialUrl && (
-              <a
-                href={authorProfile.socialUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="w-full min-h-[48px] px-5 rounded-xl bg-[#111526] border border-[#F4C96B]/28 text-[#F4C96B] text-sm font-semibold flex items-center justify-center gap-2"
-              >
-                <UserPlus className="w-4 h-4" />
-                <span>Seguir a {comic.authorName}</span>
-                <ExternalLink className="w-3.5 h-3.5" />
-              </a>
-            )}
+            <button
+              type="button"
+              onClick={() => onToggleFollowAuthor(resolvedAuthor)}
+              className={`w-full min-h-[48px] px-5 rounded-xl text-sm font-semibold flex items-center justify-center gap-2 transition-colors cursor-pointer ${
+                isFollowingAuthor
+                  ? 'bg-[#F4C96B] text-[#090B14] hover:bg-[#F7D78A]'
+                  : 'bg-[#111526] border border-[#F4C96B]/30 text-[#F4C96B] hover:bg-[#191F36]'
+              }`}
+            >
+              {isFollowingAuthor ? (
+                <UserCheck className="w-4 h-4 shrink-0" />
+              ) : (
+                <UserPlus className="w-4 h-4 shrink-0" />
+              )}
+              <span>
+                {isFollowingAuthor
+                  ? `Siguiendo a ${comic.authorName}`
+                  : `Seguir a ${comic.authorName}`}
+              </span>
+            </button>
 
             <button
               type="button"
@@ -1107,34 +1137,33 @@ export function ComicReaderView({
             </span>
           </button>
 
-          {authorProfile?.socialUrl ? (
-            <a
-              href={authorProfile.socialUrl}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="flex flex-col items-center gap-1 group"
+          <button
+            type="button"
+            onClick={() => {
+              setShowShareSheet(false);
+              setShowChaptersSheet(false);
+              setShowAuthorSheet(true);
+            }}
+            aria-label={`Ver perfil y seguir a ${comic.authorName}`}
+            className="flex flex-col items-center gap-1 cursor-pointer group"
+          >
+            <span
+              className={`w-11 h-11 sm:w-12 sm:h-12 rounded-full backdrop-blur-md flex items-center justify-center transition-colors shadow-lg ${
+                isFollowingAuthor
+                  ? 'bg-[#F4C96B] text-[#090B14]'
+                  : 'bg-black/60 text-[#F4C96B] group-hover:bg-black/85'
+              }`}
             >
-              <span className="w-11 h-11 sm:w-12 sm:h-12 rounded-full bg-black/60 backdrop-blur-md text-[#F4C96B] group-hover:bg-black/85 flex items-center justify-center shadow-lg">
+              {isFollowingAuthor ? (
+                <UserCheck className="w-5 h-5" />
+              ) : (
                 <UserPlus className="w-5 h-5" />
-              </span>
-              <span className="text-[10px] sm:text-[11px] font-medium text-[#F9F4E8] drop-shadow">
-                Seguir
-              </span>
-            </a>
-          ) : (
-            <button
-              type="button"
-              onClick={() => setShowChaptersSheet(true)}
-              className="flex flex-col items-center gap-1 cursor-pointer group"
-            >
-              <span className="w-11 h-11 sm:w-12 sm:h-12 rounded-full bg-black/60 backdrop-blur-md text-[#F4C96B] group-hover:bg-black/85 flex items-center justify-center shadow-lg">
-                <UserPlus className="w-5 h-5" />
-              </span>
-              <span className="text-[10px] sm:text-[11px] font-medium text-[#F9F4E8] drop-shadow">
-                Autor
-              </span>
-            </button>
-          )}
+              )}
+            </span>
+            <span className="text-[10px] sm:text-[11px] font-medium text-[#F9F4E8] drop-shadow">
+              {isFollowingAuthor ? 'Siguiendo' : 'Autor'}
+            </span>
+          </button>
 
           <button
             type="button"
@@ -1288,19 +1317,6 @@ export function ComicReaderView({
 
             <p className="text-xs text-[#C9CFE6] leading-relaxed">{comic.synopsis}</p>
 
-            {authorProfile?.socialUrl && (
-              <a
-                href={authorProfile.socialUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="min-h-[44px] px-4 rounded-xl bg-[#191F36] text-xs font-semibold text-[#F4C96B] inline-flex items-center justify-center gap-2"
-              >
-                <UserPlus className="w-4 h-4" />
-                <span>Seguir a {comic.authorName}</span>
-                <ExternalLink className="w-3.5 h-3.5" />
-              </a>
-            )}
-
             <div className="border-t border-[#F4C96B]/18 pt-3 flex flex-col gap-1">
               <button
                 type="button"
@@ -1356,6 +1372,18 @@ export function ComicReaderView({
             </div>
           </div>
         </div>
+      )}
+
+      {/* === Author Profile & Follow Sheet === */}
+      {showAuthorSheet && (
+        <AuthorProfileSheet
+          author={resolvedAuthor}
+          currentComicId={comic.comicId}
+          isFollowing={isFollowingAuthor}
+          onToggleFollow={onToggleFollowAuthor}
+          onSelectComic={onSelectComic}
+          onClose={() => setShowAuthorSheet(false)}
+        />
       )}
     </div>
   );

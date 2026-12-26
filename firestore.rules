@@ -142,6 +142,63 @@ service cloud.firestore {
         && data.addedAt is timestamp;
     }
 
+    function isValidFollowedAuthor(data, readerId, authorId) {
+      return data.keys().hasAll(['authorId', 'readerId', 'displayName', 'handle', 'photoUrl', 'followedAt', 'lastSeenAt'])
+        && data.keys().hasOnly(['authorId', 'readerId', 'displayName', 'handle', 'photoUrl', 'followedAt', 'lastSeenAt'])
+        && data.authorId == authorId
+        && isValidId(data.authorId)
+        && data.readerId == readerId
+        && data.readerId == request.auth.uid
+        && isValidId(data.readerId)
+        && data.displayName is string && data.displayName.size() >= 2 && data.displayName.size() <= 80
+        && isValidHandle(data.handle)
+        && isValidImageSource(data.photoUrl, 60000)
+        && data.followedAt is timestamp
+        && data.lastSeenAt is timestamp;
+    }
+
+    function isValidAuthorUpdate(data, updateId) {
+      return data.keys().hasAll([
+          'updateId',
+          'authorId',
+          'authorName',
+          'authorHandle',
+          'comicId',
+          'comicTitle',
+          'type',
+          'chapterNumber',
+          'chapterTitle',
+          'coverUrl',
+          'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'updateId',
+          'authorId',
+          'authorName',
+          'authorHandle',
+          'comicId',
+          'comicTitle',
+          'type',
+          'chapterNumber',
+          'chapterTitle',
+          'coverUrl',
+          'createdAt'
+        ])
+        && data.updateId == updateId
+        && isValidId(data.updateId)
+        && data.authorId == request.auth.uid
+        && isValidId(data.authorId)
+        && data.authorName is string && data.authorName.size() >= 2 && data.authorName.size() <= 80
+        && isValidHandle(data.authorHandle)
+        && isValidId(data.comicId)
+        && data.comicTitle is string && data.comicTitle.size() >= 2 && data.comicTitle.size() <= 100
+        && data.type in ['new_work', 'new_chapter']
+        && data.chapterNumber is int && data.chapterNumber >= 0 && data.chapterNumber <= 500
+        && data.chapterTitle is string && data.chapterTitle.size() <= 100
+        && isValidImageSource(data.coverUrl, 200000)
+        && data.createdAt is timestamp;
+    }
+
     function isValidComic(data, comicId) {
       return data.keys().hasAll([
           'comicId',
@@ -427,6 +484,60 @@ service cloud.firestore {
           && isValidId(comicId)
           && isOwner(readerId);
       }
+
+      match /following/{authorId} {
+        allow get: if isValidId(readerId) && isValidId(authorId) && isOwner(readerId);
+        allow list: if isValidId(readerId) && isOwner(readerId);
+
+        allow create: if isVerifiedUser()
+          && isValidId(readerId)
+          && isValidId(authorId)
+          && isOwner(readerId)
+          && isValidFollowedAuthor(incoming(), readerId, authorId)
+          && incoming().followedAt == request.time
+          && incoming().lastSeenAt == request.time;
+
+        allow update: if isVerifiedUser()
+          && isValidId(readerId)
+          && isValidId(authorId)
+          && isOwner(readerId)
+          && isValidFollowedAuthor(incoming(), readerId, authorId)
+          && incoming().authorId == existing().authorId
+          && incoming().readerId == existing().readerId
+          && incoming().followedAt == existing().followedAt
+          && incoming().lastSeenAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'lastSeenAt',
+            'displayName',
+            'handle',
+            'photoUrl'
+          ]);
+
+        allow delete: if isVerifiedUser()
+          && isValidId(readerId)
+          && isValidId(authorId)
+          && isOwner(readerId);
+      }
+    }
+
+    // === Public Author Updates Feed (NO PII) ===
+    match /authorUpdates/{updateId} {
+      allow get: if isValidId(updateId) && resource.data.authorId is string;
+      allow list: if resource.data.authorId is string;
+
+      allow create: if isVerifiedUser()
+        && isValidId(updateId)
+        && isValidAuthorUpdate(incoming(), updateId)
+        && incoming().authorId == request.auth.uid
+        && incoming().createdAt == request.time
+        && isParentComicOwner(incoming().comicId)
+        && isParentComicPublished(incoming().comicId);
+
+      allow update: if false;
+
+      allow delete: if isVerifiedUser()
+        && isValidId(updateId)
+        && existing().authorId == request.auth.uid;
     }
 
     // === Comic Works & Text Stories ===

@@ -2,34 +2,53 @@ import { useEffect, useRef, useState } from 'react';
 import { signInWithPopup, signOut, type User } from 'firebase/auth';
 import {
   ArrowLeft,
+  Bell,
   Camera,
+  CheckCheck,
   Heart,
   LogIn,
   LogOut,
   Trash2,
   User as UserIcon,
+  UserCheck,
+  UserMinus,
 } from 'lucide-react';
 import { auth, googleProvider } from '../firebase';
 import {
+  fetchAuthorNotifications,
   fetchFavoriteComics,
+  fetchFollowedAuthors,
+  markFollowedAuthorsSeen,
   removeFavoriteComic,
   saveReaderProfile,
+  unfollowAuthor,
   validateHandle,
 } from '../services/comicService';
 import { compressAvatarFile } from '../utils/imageUtils';
-import { LIMITS, type FavoriteComic, type ReaderProfile } from '../types';
+import {
+  LIMITS,
+  type AuthorUpdate,
+  type FavoriteComic,
+  type FollowedAuthor,
+  type ReaderProfile,
+} from '../types';
 import { CoverArtwork } from './CoverArtwork';
 import { SocialShareBar } from './SocialShareBar';
+
+type ProfileTab = 'favorites' | 'notifications' | 'following';
 
 interface ReaderProfileViewProps {
   user: User | null;
   profile: ReaderProfile | null;
   pendingFavoriteTitle?: string | null;
+  pendingFollowAuthorName?: string | null;
   backLabel?: string;
   onBack: () => void;
   onProfileSaved: (profile: ReaderProfile) => void;
   onSignedOut: () => void;
   onFavoriteRemoved: (comicId: string) => void;
+  onAuthorUnfollowed: (authorId: string) => void;
+  onNotificationsSeen: () => void;
   onOpenComicById: (comicId: string) => void;
 }
 
@@ -41,15 +60,32 @@ function suggestHandle(user: User): string {
   return base.length >= 3 ? base : `lector_${user.uid.slice(0, 6)}`;
 }
 
+function formatRelativeTime(createdAt: unknown): string {
+  const sec = (createdAt as { seconds?: number } | undefined)?.seconds;
+  if (!sec) return 'Reciente';
+  const diffSec = Math.max(0, Math.floor(Date.now() / 1000 - sec));
+  if (diffSec < 60) return 'Hace un momento';
+  const mins = Math.floor(diffSec / 60);
+  if (mins < 60) return `Hace ${mins} min`;
+  const hours = Math.floor(mins / 60);
+  if (hours < 24) return `Hace ${hours} h`;
+  const days = Math.floor(hours / 24);
+  if (days < 30) return `Hace ${days} ${days === 1 ? 'día' : 'días'}`;
+  return new Date(sec * 1000).toLocaleDateString('es-ES', { day: 'numeric', month: 'short' });
+}
+
 export function ReaderProfileView({
   user,
   profile,
   pendingFavoriteTitle,
+  pendingFollowAuthorName,
   backLabel = 'Catálogo',
   onBack,
   onProfileSaved,
   onSignedOut,
   onFavoriteRemoved,
+  onAuthorUnfollowed,
+  onNotificationsSeen,
   onOpenComicById,
 }: ReaderProfileViewProps) {
   const [displayName, setDisplayName] = useState(
@@ -60,8 +96,13 @@ export function ReaderProfileView({
   const [avatarUrl, setAvatarUrl] = useState(profile?.avatarUrl ?? user?.photoURL ?? '');
   const [editing, setEditing] = useState(!profile);
 
+  const [activeTab, setActiveTab] = useState<ProfileTab>('favorites');
   const [favorites, setFavorites] = useState<FavoriteComic[]>([]);
+  const [following, setFollowing] = useState<FollowedAuthor[]>([]);
+  const [notifications, setNotifications] = useState<AuthorUpdate[]>([]);
   const [loadingFavs, setLoadingFavs] = useState(false);
+  const [loadingFeed, setLoadingFeed] = useState(false);
+  const [markingSeen, setMarkingSeen] = useState(false);
 
   const [authLoading, setAuthLoading] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -91,21 +132,40 @@ export function ReaderProfileView({
   useEffect(() => {
     if (!user || !profile) {
       setFavorites([]);
+      setFollowing([]);
+      setNotifications([]);
       return;
     }
     let active = true;
-    const loadFavs = async () => {
+    const loadProfileData = async () => {
       setLoadingFavs(true);
+      setLoadingFeed(true);
       try {
-        const list = await fetchFavoriteComics(user.uid);
-        if (active) setFavorites(list);
-      } catch {
-        // Keep profile usable even if favorites fail to load
+        const [favList, followList] = await Promise.all([
+          fetchFavoriteComics(user.uid).catch(() => []),
+          fetchFollowedAuthors(user.uid).catch(() => []),
+        ]);
+        if (!active) return;
+        setFavorites(favList);
+        setFollowing(followList);
+        setLoadingFavs(false);
+
+        if (followList.length > 0) {
+          const updates = await fetchAuthorNotifications(followList.map((f) => f.authorId)).catch(
+            () => [],
+          );
+          if (active) setNotifications(updates);
+        } else {
+          setNotifications([]);
+        }
       } finally {
-        if (active) setLoadingFavs(false);
+        if (active) {
+          setLoadingFavs(false);
+          setLoadingFeed(false);
+        }
       }
     };
-    void loadFavs();
+    void loadProfileData();
     return () => {
       active = false;
     };
@@ -207,10 +267,52 @@ export function ReaderProfileView({
     }
   };
 
+  const handleUnfollow = async (authorId: string) => {
+    if (!user) return;
+    try {
+      await unfollowAuthor(user.uid, authorId);
+      setFollowing((prev) => prev.filter((f) => f.authorId !== authorId));
+      setNotifications((prev) => prev.filter((n) => n.authorId !== authorId));
+      onAuthorUnfollowed(authorId);
+    } catch {
+      setErrorMsg('No pudimos dejar de seguir a este autor.');
+    }
+  };
+
+  const handleMarkNotificationsSeen = async () => {
+    if (!user || following.length === 0) return;
+    setMarkingSeen(true);
+    try {
+      await markFollowedAuthorsSeen(
+        user.uid,
+        following.map((f) => f.authorId),
+      );
+      const nowSec = Math.floor(Date.now() / 1000) + 1;
+      setFollowing((prev) => prev.map((f) => ({ ...f, lastSeenAt: { seconds: nowSec } })));
+      onNotificationsSeen();
+    } catch {
+      setErrorMsg('No pudimos marcar las notificaciones como leídas.');
+    } finally {
+      setMarkingSeen(false);
+    }
+  };
+
   const handleLogout = async () => {
     await signOut(auth);
     onSignedOut();
   };
+
+  const lastSeenByAuthor = new Map<string, number>();
+  for (const f of following) {
+    const seenSec = (f.lastSeenAt as { seconds?: number } | undefined)?.seconds ?? 0;
+    const followedSec = (f.followedAt as { seconds?: number } | undefined)?.seconds ?? 0;
+    lastSeenByAuthor.set(f.authorId, Math.max(seenSec, followedSec));
+  }
+
+  const unreadCount = notifications.filter((n) => {
+    const createdSec = (n.createdAt as { seconds?: number } | undefined)?.seconds ?? 0;
+    return createdSec > (lastSeenByAuthor.get(n.authorId) ?? 0);
+  }).length;
 
   const favoritesShareText =
     favorites.length > 0
@@ -261,9 +363,11 @@ export function ReaderProfileView({
               Únete como lector
             </h2>
             <p className="text-sm text-[#B0B7CF] max-w-sm leading-relaxed mb-8">
-              {pendingFavoriteTitle
-                ? `Inicia sesión para añadir «${pendingFavoriteTitle}» a tus favoritos. Al terminar volverás automáticamente a la obra.`
-                : 'Crea tu perfil para subir tu propio avatar, armar tu lista de cómics favoritos y compartirla por WhatsApp, Instagram o Facebook.'}
+              {pendingFollowAuthorName
+                ? `Inicia sesión para seguir a «${pendingFollowAuthorName}» y recibir notificaciones en tu perfil cuando publique un nuevo capítulo u obra.`
+                : pendingFavoriteTitle
+                  ? `Inicia sesión para añadir «${pendingFavoriteTitle}» a tus favoritos. Al terminar volverás automáticamente a la obra.`
+                  : 'Crea tu perfil para subir tu propio avatar, seguir a tus autores favoritos, recibir sus novedades y compartir tus obras.'}
             </p>
 
             <button
@@ -386,6 +490,14 @@ export function ReaderProfileView({
                   )}
                 </div>
 
+                {!profile && (pendingFollowAuthorName || pendingFavoriteTitle) && (
+                  <p className="text-xs text-[#F4C96B] leading-relaxed">
+                    {pendingFollowAuthorName
+                      ? `Al guardar tu perfil seguirás automáticamente a «${pendingFollowAuthorName}» y volverás a tu lectura.`
+                      : `Al guardar tu perfil añadiremos «${pendingFavoriteTitle}» a tus favoritos y volverás a la obra.`}
+                  </p>
+                )}
+
                 <div className="flex flex-col gap-1.5">
                   <label htmlFor="reader-name" className="text-sm font-medium">
                     Nombre *
@@ -458,80 +570,302 @@ export function ReaderProfileView({
               </form>
             )}
 
-            {/* Favorites List & Social Share */}
+            {/* Profile Tabs: Favoritos · Notificaciones · Siguiendo */}
             {profile && (
               <section className="flex flex-col gap-5">
-                <div className="flex items-center justify-between gap-3">
-                  <div className="flex items-center gap-2">
-                    <Heart className="w-5 h-5 text-[#DC323C]" />
-                    <h3 className="font-display text-xl font-bold">Mis obras favoritas</h3>
-                  </div>
-                  <span className="text-xs text-[#B0B7CF] tabular-nums">
-                    {favorites.length} {favorites.length === 1 ? 'obra' : 'obras'}
-                  </span>
+                <div
+                  role="tablist"
+                  aria-label="Secciones del perfil"
+                  className="flex items-center gap-1 border-b border-[#F4C96B]/18 overflow-x-auto no-scrollbar"
+                >
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={activeTab === 'favorites'}
+                    onClick={() => setActiveTab('favorites')}
+                    className={`min-h-[44px] px-3.5 text-xs sm:text-sm font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 border-b-2 transition-colors cursor-pointer ${
+                      activeTab === 'favorites'
+                        ? 'border-[#F4C96B] text-[#F9F4E8]'
+                        : 'border-transparent text-[#B0B7CF] hover:text-white'
+                    }`}
+                  >
+                    <Heart className="w-4 h-4 text-[#DC323C]" />
+                    <span>Favoritos</span>
+                    <span className="text-[11px] opacity-75 tabular-nums">{favorites.length}</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={activeTab === 'notifications'}
+                    onClick={() => setActiveTab('notifications')}
+                    className={`min-h-[44px] px-3.5 text-xs sm:text-sm font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 border-b-2 transition-colors cursor-pointer ${
+                      activeTab === 'notifications'
+                        ? 'border-[#F4C96B] text-[#F9F4E8]'
+                        : 'border-transparent text-[#B0B7CF] hover:text-white'
+                    }`}
+                  >
+                    <Bell className="w-4 h-4 text-[#F4C96B]" />
+                    <span>Notificaciones</span>
+                    {unreadCount > 0 && (
+                      <span
+                        aria-label={`${unreadCount} sin leer`}
+                        className="w-2 h-2 rounded-full bg-[#DC323C] shrink-0"
+                      />
+                    )}
+                    <span className="text-[11px] opacity-75 tabular-nums">
+                      {unreadCount > 0 ? unreadCount : notifications.length}
+                    </span>
+                  </button>
+
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={activeTab === 'following'}
+                    onClick={() => setActiveTab('following')}
+                    className={`min-h-[44px] px-3.5 text-xs sm:text-sm font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 border-b-2 transition-colors cursor-pointer ${
+                      activeTab === 'following'
+                        ? 'border-[#F4C96B] text-[#F9F4E8]'
+                        : 'border-transparent text-[#B0B7CF] hover:text-white'
+                    }`}
+                  >
+                    <UserCheck className="w-4 h-4 text-[#F4C96B]" />
+                    <span>Siguiendo</span>
+                    <span className="text-[11px] opacity-75 tabular-nums">{following.length}</span>
+                  </button>
                 </div>
 
-                {loadingFavs ? (
-                  <p className="text-sm text-[#B0B7CF]">Cargando tu lista...</p>
-                ) : favorites.length === 0 ? (
-                  <div className="rounded-2xl bg-[#111526] p-6 text-center">
-                    <p className="text-sm font-semibold text-[#F9F4E8] mb-1">
-                      Tu lista de favoritos está vacía
-                    </p>
-                    <p className="text-xs text-[#B0B7CF] mb-4">
-                      Explora el catálogo y toca el corazón en las obras que te gusten para
-                      guardarlas aquí.
-                    </p>
-                    <button
-                      type="button"
-                      onClick={onBack}
-                      className="min-h-[44px] px-5 rounded-xl bg-[#191F36] hover:bg-[#222A46] text-xs font-semibold text-[#F9F4E8] transition-colors cursor-pointer"
-                    >
-                      Explorar catálogo
-                    </button>
-                  </div>
-                ) : (
-                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-4">
-                    {favorites.map((fav) => (
-                      <div key={fav.comicId} className="flex flex-col gap-2">
+                {activeTab === 'favorites' && (
+                  <>
+                    {loadingFavs ? (
+                      <p className="text-sm text-[#B0B7CF]">Cargando tu lista...</p>
+                    ) : favorites.length === 0 ? (
+                      <div className="rounded-2xl bg-[#111526] p-6 text-center">
+                        <p className="text-sm font-semibold text-[#F9F4E8] mb-1">
+                          Tu lista de favoritos está vacía
+                        </p>
+                        <p className="text-xs text-[#B0B7CF] mb-4">
+                          Explora el catálogo y toca el corazón en las obras que te gusten para
+                          guardarlas aquí.
+                        </p>
                         <button
                           type="button"
-                          onClick={() => onOpenComicById(fav.comicId)}
-                          className="aspect-[9/16] w-full rounded-xl overflow-hidden bg-[#111526] ring-1 ring-[#F4C96B]/22 cursor-pointer text-left"
+                          onClick={onBack}
+                          className="min-h-[44px] px-5 rounded-xl bg-[#191F36] hover:bg-[#222A46] text-xs font-semibold text-[#F9F4E8] transition-colors cursor-pointer"
                         >
-                          <CoverArtwork
-                            src={fav.coverUrl}
-                            alt={fav.title}
-                            title={fav.title}
-                            author={fav.authorName}
-                            genre={fav.genre}
-                          />
+                          Explorar catálogo
                         </button>
-                        <div className="flex items-start justify-between gap-2">
-                          <div className="min-w-0">
-                            <p className="font-display text-sm font-bold truncate">{fav.title}</p>
-                            <p className="text-[11px] text-[#B0B7CF] truncate">{fav.authorName}</p>
-                          </div>
-                          <button
-                            type="button"
-                            onClick={() => void handleRemoveFavorite(fav.comicId)}
-                            aria-label={`Quitar ${fav.title} de favoritos`}
-                            className="min-h-[36px] min-w-[36px] flex items-center justify-center rounded-lg text-[#B0B7CF] hover:text-[#FF7B85] hover:bg-white/5 cursor-pointer shrink-0"
-                          >
-                            <Trash2 className="w-4 h-4" />
-                          </button>
-                        </div>
                       </div>
-                    ))}
+                    ) : (
+                      <div className="grid grid-cols-2 sm:grid-cols-3 gap-4">
+                        {favorites.map((fav) => (
+                          <div key={fav.comicId} className="flex flex-col gap-2">
+                            <button
+                              type="button"
+                              onClick={() => onOpenComicById(fav.comicId)}
+                              className="aspect-[9/16] w-full rounded-xl overflow-hidden bg-[#111526] ring-1 ring-[#F4C96B]/22 cursor-pointer text-left"
+                            >
+                              <CoverArtwork
+                                src={fav.coverUrl}
+                                alt={fav.title}
+                                title={fav.title}
+                                author={fav.authorName}
+                                genre={fav.genre}
+                              />
+                            </button>
+                            <div className="flex items-start justify-between gap-2">
+                              <div className="min-w-0">
+                                <p className="font-display text-sm font-bold truncate">
+                                  {fav.title}
+                                </p>
+                                <p className="text-[11px] text-[#B0B7CF] truncate">
+                                  {fav.authorName}
+                                </p>
+                              </div>
+                              <button
+                                type="button"
+                                onClick={() => void handleRemoveFavorite(fav.comicId)}
+                                aria-label={`Quitar ${fav.title} de favoritos`}
+                                className="min-h-[36px] min-w-[36px] flex items-center justify-center rounded-lg text-[#B0B7CF] hover:text-[#FF7B85] hover:bg-white/5 cursor-pointer shrink-0"
+                              >
+                                <Trash2 className="w-4 h-4" />
+                              </button>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+
+                    <div className="pt-4 border-t border-[#F4C96B]/18">
+                      <SocialShareBar
+                        title={`Lista de favoritos de ${profile.displayName}`}
+                        text={favoritesShareText}
+                      />
+                    </div>
+                  </>
+                )}
+
+                {activeTab === 'notifications' && (
+                  <div className="flex flex-col gap-3">
+                    {unreadCount > 0 && (
+                      <div className="flex items-center justify-between gap-2">
+                        <p className="text-xs text-[#F4C96B] tabular-nums">
+                          {unreadCount} {unreadCount === 1 ? 'novedad nueva' : 'novedades nuevas'}
+                        </p>
+                        <button
+                          type="button"
+                          onClick={() => void handleMarkNotificationsSeen()}
+                          disabled={markingSeen}
+                          className="min-h-[36px] px-3 rounded-lg bg-[#191F36] hover:bg-[#222A46] disabled:opacity-50 text-xs font-medium text-[#F9F4E8] inline-flex items-center gap-1.5 cursor-pointer"
+                        >
+                          <CheckCheck className="w-3.5 h-3.5 text-[#F4C96B]" />
+                          <span>{markingSeen ? 'Actualizando...' : 'Marcar como leídas'}</span>
+                        </button>
+                      </div>
+                    )}
+
+                    {loadingFeed ? (
+                      <p className="text-sm text-[#B0B7CF]">Buscando novedades...</p>
+                    ) : following.length === 0 ? (
+                      <div className="rounded-2xl bg-[#111526] p-6 text-center">
+                        <Bell className="w-6 h-6 text-[#F4C96B] mx-auto mb-2.5" />
+                        <p className="text-sm font-semibold text-[#F9F4E8] mb-1">
+                          Aún no sigues a ningún autor
+                        </p>
+                        <p className="text-xs text-[#B0B7CF]">
+                          Abre una obra, toca el botón Autor y síguelo para enterarte aquí cuando
+                          publique un nuevo capítulo u obra.
+                        </p>
+                      </div>
+                    ) : notifications.length === 0 ? (
+                      <div className="rounded-2xl bg-[#111526] p-6 text-center">
+                        <p className="text-sm font-semibold text-[#F9F4E8] mb-1">
+                          Sin novedades por ahora
+                        </p>
+                        <p className="text-xs text-[#B0B7CF]">
+                          Cuando los autores que sigues publiquen un capítulo o una obra nueva,
+                          aparecerá aquí.
+                        </p>
+                      </div>
+                    ) : (
+                      <div className="flex flex-col gap-2">
+                        {notifications.map((item) => {
+                          const createdSec =
+                            (item.createdAt as { seconds?: number } | undefined)?.seconds ?? 0;
+                          const isUnread = createdSec > (lastSeenByAuthor.get(item.authorId) ?? 0);
+                          return (
+                            <button
+                              key={item.updateId}
+                              type="button"
+                              onClick={() => onOpenComicById(item.comicId)}
+                              className={`w-full p-3 rounded-xl flex items-center gap-3 text-left transition-colors cursor-pointer ${
+                                isUnread
+                                  ? 'bg-[#191F36] ring-1 ring-[#F4C96B]/30 hover:bg-[#222A46]'
+                                  : 'bg-[#111526] hover:bg-[#191F36]'
+                              }`}
+                            >
+                              <div className="w-11 aspect-[9/16] rounded-md overflow-hidden bg-[#090B14] shrink-0">
+                                <CoverArtwork
+                                  src={item.coverUrl}
+                                  alt={item.comicTitle}
+                                  title={item.comicTitle}
+                                  author={item.authorName}
+                                  genre="Otro"
+                                />
+                              </div>
+                              <div className="min-w-0 flex-1 flex flex-col gap-0.5">
+                                <div className="flex items-center gap-1.5">
+                                  {isUnread && (
+                                    <span
+                                      className="w-2 h-2 rounded-full bg-[#DC323C] shrink-0"
+                                      aria-label="Nueva"
+                                    />
+                                  )}
+                                  <p className="text-[11px] uppercase tracking-[0.12em] text-[#F4C96B] font-semibold truncate">
+                                    {item.type === 'new_work'
+                                      ? 'Nueva obra'
+                                      : `Capítulo ${item.chapterNumber}`}
+                                  </p>
+                                </div>
+                                <p className="font-display text-sm font-bold text-[#F9F4E8] truncate">
+                                  {item.comicTitle}
+                                </p>
+                                {item.chapterTitle && item.type === 'new_chapter' && (
+                                  <p className="text-xs text-[#D4DAEE] truncate">
+                                    {item.chapterTitle}
+                                  </p>
+                                )}
+                                <p className="text-[11px] text-[#B0B7CF] truncate">
+                                  {item.authorName} · {formatRelativeTime(item.createdAt)}
+                                </p>
+                              </div>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
                   </div>
                 )}
 
-                <div className="pt-4 border-t border-[#F4C96B]/18">
-                  <SocialShareBar
-                    title={`Lista de favoritos de ${profile.displayName}`}
-                    text={favoritesShareText}
-                  />
-                </div>
+                {activeTab === 'following' && (
+                  <div className="flex flex-col gap-2.5">
+                    {loadingFeed ? (
+                      <p className="text-sm text-[#B0B7CF]">Cargando autores...</p>
+                    ) : following.length === 0 ? (
+                      <div className="rounded-2xl bg-[#111526] p-6 text-center">
+                        <UserCheck className="w-6 h-6 text-[#F4C96B] mx-auto mb-2.5" />
+                        <p className="text-sm font-semibold text-[#F9F4E8] mb-1">
+                          No sigues a ningún autor todavía
+                        </p>
+                        <p className="text-xs text-[#B0B7CF]">
+                          Descubre creadores en el catálogo y toca el botón Autor mientras lees para
+                          seguirlos.
+                        </p>
+                      </div>
+                    ) : (
+                      following.map((author) => {
+                        const initial = (author.displayName || 'A').trim().charAt(0).toUpperCase();
+                        return (
+                          <div
+                            key={author.authorId}
+                            className="p-3 rounded-xl bg-[#111526] flex items-center justify-between gap-3"
+                          >
+                            <div className="flex items-center gap-3 min-w-0">
+                              <div className="w-11 h-11 rounded-full overflow-hidden bg-[#191F36] ring-1 ring-[#F4C96B]/25 shrink-0 flex items-center justify-center">
+                                {author.photoUrl ? (
+                                  <img
+                                    src={author.photoUrl}
+                                    alt={author.displayName}
+                                    referrerPolicy="no-referrer"
+                                    className="w-full h-full object-cover"
+                                  />
+                                ) : (
+                                  <span className="font-display text-base font-bold text-[#F4C96B]">
+                                    {initial}
+                                  </span>
+                                )}
+                              </div>
+                              <div className="min-w-0">
+                                <p className="font-display text-sm font-bold text-[#F9F4E8] truncate">
+                                  {author.displayName}
+                                </p>
+                                <p className="text-xs text-[#B0B7CF] truncate">@{author.handle}</p>
+                              </div>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => void handleUnfollow(author.authorId)}
+                              className="min-h-[38px] px-3 rounded-lg bg-[#191F36] hover:bg-[#DC323C]/20 text-xs font-medium text-[#D4DAEE] hover:text-[#FFB3B9] inline-flex items-center gap-1.5 cursor-pointer shrink-0 transition-colors"
+                            >
+                              <UserMinus className="w-3.5 h-3.5" />
+                              <span>Dejar de seguir</span>
+                            </button>
+                          </div>
+                        );
+                      })
+                    )}
+                  </div>
+                )}
               </section>
             )}
           </>

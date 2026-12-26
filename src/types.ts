@@ -59,6 +59,32 @@ export interface FavoriteComic {
   addedAt?: unknown;
 }
 
+export interface FollowedAuthor {
+  authorId: string;
+  readerId: string;
+  displayName: string;
+  handle: string;
+  photoUrl: string;
+  followedAt?: unknown;
+  lastSeenAt?: unknown;
+}
+
+export type AuthorUpdateType = 'new_work' | 'new_chapter';
+
+export interface AuthorUpdate {
+  updateId: string;
+  authorId: string;
+  authorName: string;
+  authorHandle: string;
+  comicId: string;
+  comicTitle: string;
+  type: AuthorUpdateType;
+  chapterNumber: number;
+  chapterTitle: string;
+  coverUrl: string;
+  createdAt?: unknown;
+}
+
 export interface ComicWork {
   comicId: string;
   authorId: string;
@@ -121,6 +147,8 @@ export interface ShowcaseSlide {
   coverUrl: string;
   accentColor: string;
   indexLabel: string;
+  galleryCovers?: { src: string; title: string }[];
+  signature?: string;
 }
 
 export interface PublishPromoSlide {
