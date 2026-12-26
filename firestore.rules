@@ -28,6 +28,11 @@ service cloud.firestore {
       return isSignedIn() && request.auth.uid == uid;
     }
 
+    function isSuperAdmin() {
+      return isVerifiedUser()
+        && request.auth.token.email.lower() == 'acordescreativos@gmail.com';
+    }
+
     function isValidId(id) {
       return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
     }
@@ -271,6 +276,9 @@ service cloud.firestore {
           'coverUrl',
           'episodeCount',
           'isMature',
+          'isFeatured',
+          'isBlocked',
+          'blockedReason',
           'tags',
           'readsCount',
           'uniqueReadersCount',
@@ -295,12 +303,66 @@ service cloud.firestore {
         && isValidImageSource(data.coverUrl, 200000)
         && data.episodeCount is int && data.episodeCount >= 0 && data.episodeCount <= 500
         && (!('isMature' in data) || data.isMature is bool)
+        && (!('isFeatured' in data) || data.isFeatured is bool)
+        && (!('isBlocked' in data) || data.isBlocked is bool)
+        && (!('blockedReason' in data) || (data.blockedReason is string && data.blockedReason.size() <= 500))
         && (!('tags' in data) || isValidTags(data.tags))
         && (!('readsCount' in data) || isValidCount(data.readsCount))
         && (!('uniqueReadersCount' in data) || isValidCount(data.uniqueReadersCount))
         && (!('engagedReadersCount' in data) || isValidCount(data.engagedReadersCount))
         && (!('favoritesCount' in data) || isValidCount(data.favoritesCount))
         && (!('recentReadsCount' in data) || isValidCount(data.recentReadsCount))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidModerationNotice(data, noticeId) {
+      return data.keys().hasAll([
+          'noticeId',
+          'authorId',
+          'authorName',
+          'authorHandle',
+          'comicId',
+          'comicTitle',
+          'severity',
+          'reasonCategory',
+          'message',
+          'readByAuthor',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'noticeId',
+          'authorId',
+          'authorName',
+          'authorHandle',
+          'comicId',
+          'comicTitle',
+          'severity',
+          'reasonCategory',
+          'message',
+          'readByAuthor',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.noticeId == noticeId
+        && isValidId(data.noticeId)
+        && isValidId(data.authorId)
+        && data.authorName is string && data.authorName.size() >= 2 && data.authorName.size() <= 80
+        && isValidHandle(data.authorHandle)
+        && data.comicId is string && data.comicId.size() <= 128 && (data.comicId.size() == 0 || isValidId(data.comicId))
+        && data.comicTitle is string && data.comicTitle.size() <= 100
+        && data.severity in ['warning', 'urgent', 'blocked']
+        && data.reasonCategory in [
+          'Contenido ilegal',
+          'Violencia extrema',
+          'Contenido +18 sin etiquetar',
+          'Derechos de autor',
+          'Acoso / odio',
+          'Otro'
+        ]
+        && data.message is string && data.message.size() >= 10 && data.message.size() <= 1500
+        && data.readByAuthor is bool
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -406,8 +468,8 @@ service cloud.firestore {
 
     // === Public Author Profiles (NO PII) ===
     match /authors/{authorId} {
-      allow get: if isValidId(authorId);
-      allow list: if resource.data.handle is string;
+      allow get: if isSuperAdmin() || isValidId(authorId);
+      allow list: if isSuperAdmin() || resource.data.handle is string;
 
       allow create: if isVerifiedUser()
         && isValidId(authorId)
@@ -440,7 +502,7 @@ service cloud.firestore {
         allow get: if isVerifiedUser()
           && isValidId(authorId)
           && infoId == 'info'
-          && isOwner(authorId);
+          && (isOwner(authorId) || isSuperAdmin());
         allow list: if false;
 
         allow create: if isVerifiedUser()
@@ -467,8 +529,8 @@ service cloud.firestore {
 
     // === Reader Profiles (NO PII) & Favorites ===
     match /readers/{readerId} {
-      allow get: if isValidId(readerId);
-      allow list: if resource.data.handle is string;
+      allow get: if isSuperAdmin() || isValidId(readerId);
+      allow list: if isSuperAdmin() || resource.data.handle is string;
 
       allow create: if isVerifiedUser()
         && isValidId(readerId)
@@ -626,20 +688,65 @@ service cloud.firestore {
         && existing().authorId == request.auth.uid;
     }
 
-    // === Comic Works & Text Stories ===
-    match /comics/{comicId} {
-      allow get: if isValidId(comicId)
+    // === Private Moderation & Block Notices (Superuser <-> Targeted Author) ===
+    match /moderationNotices/{noticeId} {
+      allow get: if isValidId(noticeId)
         && (
-          resource.data.status == 'published'
-          || (isSignedIn() && resource.data.authorId == request.auth.uid)
+          isSuperAdmin()
+          || (isVerifiedUser() && resource.data.authorId == request.auth.uid)
         );
 
-      allow list: if resource.data.status == 'published'
+      allow list: if isSuperAdmin()
+        || (isVerifiedUser() && resource.data.authorId == request.auth.uid);
+
+      allow create: if isSuperAdmin()
+        && isValidId(noticeId)
+        && isValidModerationNotice(incoming(), noticeId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isValidId(noticeId)
+        && (
+          (
+            isSuperAdmin()
+            && isValidModerationNotice(incoming(), noticeId)
+            && incoming().noticeId == existing().noticeId
+            && incoming().authorId == existing().authorId
+            && incoming().createdAt == existing().createdAt
+            && incoming().updatedAt == request.time
+          )
+          || (
+            isVerifiedUser()
+            && existing().authorId == request.auth.uid
+            && incoming().diff(existing()).affectedKeys().hasOnly(['readByAuthor', 'updatedAt'])
+            && incoming().readByAuthor == true
+            && incoming().updatedAt == request.time
+          )
+        );
+
+      allow delete: if isSuperAdmin() && isValidId(noticeId);
+    }
+
+    // === Comic Works & Text Stories ===
+    match /comics/{comicId} {
+      allow get: if isSuperAdmin()
+        || (
+          isValidId(comicId)
+          && (
+            resource.data.status == 'published'
+            || (isSignedIn() && resource.data.authorId == request.auth.uid)
+          )
+        );
+
+      allow list: if isSuperAdmin()
+        || resource.data.status == 'published'
         || (isSignedIn() && resource.data.authorId == request.auth.uid);
 
       allow create: if isVerifiedUser()
         && isValidId(comicId)
         && isValidComic(incoming(), comicId)
+        && incoming().get('isFeatured', false) == false
+        && incoming().get('isBlocked', false) == false
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time
         && exists(/databases/$(database)/documents/authors/$(request.auth.uid));
@@ -654,6 +761,7 @@ service cloud.firestore {
             && incoming().comicId == existing().comicId
             && incoming().createdAt == existing().createdAt
             && incoming().updatedAt == request.time
+            && (existing().get('isBlocked', false) == false || incoming().status == 'draft')
             && (
               incoming().diff(existing()).affectedKeys().hasOnly([
                 'title',
@@ -675,6 +783,21 @@ service cloud.firestore {
                 'updatedAt'
               ])
             )
+          )
+          || (
+            isSuperAdmin()
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'isFeatured',
+              'isBlocked',
+              'blockedReason',
+              'status',
+              'updatedAt'
+            ])
+            && (!('isFeatured' in incoming()) || incoming().isFeatured is bool)
+            && (!('isBlocked' in incoming()) || incoming().isBlocked is bool)
+            && (!('blockedReason' in incoming()) || (incoming().blockedReason is string && incoming().blockedReason.size() <= 500))
+            && isValidStatus(incoming().status)
+            && incoming().updatedAt == request.time
           )
           || (
             existing().status == 'published'
@@ -710,17 +833,23 @@ service cloud.firestore {
 
       // === Episodes Subcollection (Master Gate Sync) ===
       match /episodes/{episodeId} {
-        allow get: if isValidId(comicId)
-          && isValidId(episodeId)
-          && (
-            isParentComicPublished(comicId)
-            || (isSignedIn() && isParentComicOwner(comicId))
+        allow get: if isSuperAdmin()
+          || (
+            isValidId(comicId)
+            && isValidId(episodeId)
+            && (
+              isParentComicPublished(comicId)
+              || (isSignedIn() && isParentComicOwner(comicId))
+            )
           );
 
-        allow list: if isValidId(comicId)
-          && (
-            isParentComicPublished(comicId)
-            || (isSignedIn() && isParentComicOwner(comicId))
+        allow list: if isSuperAdmin()
+          || (
+            isValidId(comicId)
+            && (
+              isParentComicPublished(comicId)
+              || (isSignedIn() && isParentComicOwner(comicId))
+            )
           );
 
         allow create: if isVerifiedUser()
@@ -770,19 +899,25 @@ service cloud.firestore {
 
         // === Ordered 9:16 ComicArt Panels Subcollection ===
         match /panels/{panelId} {
-          allow get: if isValidId(comicId)
-            && isValidId(episodeId)
-            && isValidId(panelId)
-            && (
-              isParentComicPublished(comicId)
-              || (isSignedIn() && isParentComicOwner(comicId))
+          allow get: if isSuperAdmin()
+            || (
+              isValidId(comicId)
+              && isValidId(episodeId)
+              && isValidId(panelId)
+              && (
+                isParentComicPublished(comicId)
+                || (isSignedIn() && isParentComicOwner(comicId))
+              )
             );
 
-          allow list: if isValidId(comicId)
-            && isValidId(episodeId)
-            && (
-              isParentComicPublished(comicId)
-              || (isSignedIn() && isParentComicOwner(comicId))
+          allow list: if isSuperAdmin()
+            || (
+              isValidId(comicId)
+              && isValidId(episodeId)
+              && (
+                isParentComicPublished(comicId)
+                || (isSignedIn() && isParentComicOwner(comicId))
+              )
             );
 
           allow create: if isVerifiedUser()

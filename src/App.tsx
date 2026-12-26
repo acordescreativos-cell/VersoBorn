@@ -22,7 +22,9 @@ import { PublishPromoSlide } from './components/PublishPromoSlide';
 import { AuthorRegisterView } from './components/AuthorRegisterView';
 import { AuthorStudioView } from './components/AuthorStudioView';
 import { ComicReaderView } from './components/ComicReaderView';
+import { AdminConsoleView } from './components/AdminConsoleView';
 import { AtmosphereParticles } from './components/AtmosphereParticles';
+import { ADMIN_HASH_ROUTE, isSuperAdminEmail } from './utils/admin';
 
 function AppShell() {
   const [view, setView] = useState<AppView>('home');
@@ -194,7 +196,35 @@ function AppShell() {
     return unsubscribe;
   }, []);
 
+  const isSuperAdmin = isSuperAdminEmail(user?.email, user?.emailVerified);
+
+  useEffect(() => {
+    const syncHash = () => {
+      if (window.location.hash === ADMIN_HASH_ROUTE) {
+        setView('admin');
+      }
+    };
+    syncHash();
+    window.addEventListener('hashchange', syncHash);
+    return () => window.removeEventListener('hashchange', syncHash);
+  }, []);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === 'a') {
+        e.preventDefault();
+        setView('admin');
+        window.scrollTo({ top: 0, left: 0, behavior: 'auto' });
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
+
   const navigate = (next: AppView) => {
+    if (next !== 'admin' && window.location.hash === ADMIN_HASH_ROUTE) {
+      window.history.replaceState(null, '', window.location.pathname + window.location.search);
+    }
     setView(next);
     window.scrollTo({ top: 0, left: 0, behavior: 'auto' });
   };
@@ -308,6 +338,8 @@ function AppShell() {
           onStartPublish={() => navigate('publish-promo')}
           hasAuthorAccount={Boolean(user && authorProfile)}
           onOpenStudio={() => navigate('studio')}
+          isSuperAdmin={isSuperAdmin}
+          onOpenAdmin={() => navigate('admin')}
         />
       )}
 
@@ -436,10 +468,19 @@ function AppShell() {
         />
       )}
 
+      {view === 'admin' && (
+        <AdminConsoleView
+          user={user}
+          onBack={() => navigate('home')}
+          onOpenReader={(comic) => handleOpenReader(comic, 'admin')}
+        />
+      )}
+
       {view === 'reader' && selectedComic && (
         <ComicReaderView
           comic={selectedComic}
           readerId={user?.uid ?? null}
+          disableReadTracking={readerReturnView === 'admin'}
           onBack={() => navigate(readerReturnView)}
           onGoHome={() => navigate('home')}
           isFavorite={favoriteIds.has(selectedComic.comicId)}

@@ -1,11 +1,14 @@
 import { useEffect, useRef, useState } from 'react';
 import { signOut } from 'firebase/auth';
 import {
+  AlertTriangle,
   AlignCenter,
   AlignLeft,
   AlignRight,
   ArrowLeft,
+  Ban,
   BookOpen,
+  CheckCircle2,
   ChevronLeft,
   ChevronRight,
   Edit3,
@@ -16,11 +19,13 @@ import {
   Plus,
   Rocket,
   ShieldAlert,
+  Star,
   Trash2,
   Upload,
   UserCog,
 } from 'lucide-react';
 import { auth } from '../firebase';
+import { fetchMyModerationNotices, markModerationNoticeRead } from '../services/adminService';
 import {
   addComicArtEpisodeWithPanels,
   addComicEpisode,
@@ -41,6 +46,7 @@ import {
   type ComicStatus,
   type ComicWork,
   type DraftPanelItem,
+  type ModerationNotice,
   type TextAlignment,
   type WorkFormat,
 } from '../types';
@@ -70,6 +76,7 @@ export function AuthorStudioView({
   onPreviewComic,
 }: AuthorStudioViewProps) {
   const [comics, setComics] = useState<ComicWork[]>([]);
+  const [notices, setNotices] = useState<ModerationNotice[]>([]);
   const [loading, setLoading] = useState(true);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
@@ -117,12 +124,27 @@ export function AuthorStudioView({
     setLoading(true);
     setErrorMsg(null);
     try {
-      const data = await fetchAuthorComics(author.authorId);
+      const [data, authorNotices] = await Promise.all([
+        fetchAuthorComics(author.authorId),
+        fetchMyModerationNotices(author.authorId).catch(() => []),
+      ]);
       setComics(data);
+      setNotices(authorNotices);
     } catch {
       setErrorMsg('No pudimos cargar tus obras. Intenta recargar.');
     } finally {
       setLoading(false);
+    }
+  };
+
+  const handleMarkNoticeRead = async (noticeId: string) => {
+    try {
+      await markModerationNoticeRead(noticeId);
+      setNotices((prev) =>
+        prev.map((n) => (n.noticeId === noticeId ? { ...n, readByAuthor: true } : n)),
+      );
+    } catch {
+      // Silently ignore retryable read state errors
     }
   };
 
@@ -190,7 +212,7 @@ export function AuthorStudioView({
         synopsis,
         genre,
         format: editingComic?.format ?? 'comicart',
-        status,
+        status: editingComic?.isBlocked ? 'draft' : status,
         previousStatus: editingComic?.status,
         coverUrl,
         isMature,
@@ -511,6 +533,70 @@ export function AuthorStudioView({
           </div>
         </section>
 
+        {notices.length > 0 && (
+          <section className="flex flex-col gap-3" aria-label="Avisos de moderación">
+            {notices.map((notice) => {
+              const isBlockedNotice = notice.severity === 'blocked';
+              const isUrgent = notice.severity === 'urgent';
+              return (
+                <div
+                  key={notice.noticeId}
+                  className={`p-4 rounded-2xl border flex flex-col gap-2 ${
+                    isBlockedNotice
+                      ? 'bg-[#1F0D12] border-[#DC323C]/55 text-[#FFD2D6]'
+                      : isUrgent
+                        ? 'bg-[#22160D] border-[#F59E0B]/50 text-[#FDE68A]'
+                        : 'bg-[#161B2E] border-[#F4C96B]/35 text-[#F9F4E8]'
+                  } ${notice.readByAuthor ? 'opacity-75' : ''}`}
+                >
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="flex items-start gap-2 min-w-0">
+                      {isBlockedNotice ? (
+                        <Ban className="w-4 h-4 text-[#FF5A65] shrink-0 mt-0.5" />
+                      ) : (
+                        <AlertTriangle
+                          className={`w-4 h-4 shrink-0 mt-0.5 ${
+                            isUrgent ? 'text-[#F59E0B]' : 'text-[#F4C96B]'
+                          }`}
+                        />
+                      )}
+                      <div className="min-w-0">
+                        <p className="text-xs font-bold">
+                          {isBlockedNotice
+                            ? 'Bloqueo de obra'
+                            : isUrgent
+                              ? 'Advertencia urgente'
+                              : 'Aviso preventivo'}{' '}
+                          · {notice.reasonCategory}
+                        </p>
+                        {notice.comicTitle && (
+                          <p className="text-[11px] opacity-85 truncate">
+                            Obra afectada: {notice.comicTitle}
+                          </p>
+                        )}
+                      </div>
+                    </div>
+
+                    {!notice.readByAuthor ? (
+                      <button
+                        type="button"
+                        onClick={() => void handleMarkNoticeRead(notice.noticeId)}
+                        className="min-h-[34px] px-3 rounded-lg bg-white/10 hover:bg-white/20 text-[11px] font-semibold inline-flex items-center gap-1 shrink-0 cursor-pointer"
+                      >
+                        <CheckCircle2 className="w-3.5 h-3.5" />
+                        <span>Marcar como leído</span>
+                      </button>
+                    ) : (
+                      <span className="text-[11px] opacity-65 shrink-0">Leído</span>
+                    )}
+                  </div>
+                  <p className="text-xs leading-relaxed whitespace-pre-wrap">{notice.message}</p>
+                </div>
+              );
+            })}
+          </section>
+        )}
+
         {errorMsg && (
           <p
             role="alert"
@@ -618,13 +704,22 @@ export function AuthorStudioView({
                       </label>
                       <select
                         id="comic-status"
-                        value={status}
+                        value={editingComic?.isBlocked ? 'draft' : status}
+                        disabled={Boolean(editingComic?.isBlocked)}
                         onChange={(e) => setStatus(e.target.value as ComicStatus)}
-                        className="w-full min-h-[48px] px-4 rounded-xl bg-[#090B14] border border-[#F4C96B]/20 text-sm text-[#F9F4E8] focus:outline-none focus:border-[#DC323C]"
+                        className="w-full min-h-[48px] px-4 rounded-xl bg-[#090B14] border border-[#F4C96B]/20 text-sm text-[#F9F4E8] focus:outline-none focus:border-[#DC323C] disabled:opacity-60 disabled:cursor-not-allowed"
                       >
-                        <option value="published">Publicado en el catálogo</option>
+                        <option value="published" disabled={Boolean(editingComic?.isBlocked)}>
+                          Publicado en el catálogo
+                        </option>
                         <option value="draft">Guardar como borrador</option>
                       </select>
+                      {editingComic?.isBlocked && (
+                        <p className="text-[11px] text-[#FF7B85] leading-snug">
+                          Esta obra está bloqueada temporalmente y no puede republicarse hasta su
+                          revisión.
+                        </p>
+                      )}
                     </div>
                   </div>
 
@@ -1033,10 +1128,22 @@ export function AuthorStudioView({
                   </button>
 
                   <div className="flex-1 min-w-0 flex flex-col gap-1.5">
-                    <div className="flex items-center gap-2 min-w-0">
+                    <div className="flex flex-wrap items-center gap-2 min-w-0">
                       <h4 className="font-display text-base sm:text-lg font-bold leading-snug truncate">
                         {comic.title}
                       </h4>
+                      {comic.isFeatured && (
+                        <span className="inline-flex items-center gap-0.5 text-[10px] font-bold text-[#F4C96B] shrink-0">
+                          <Star className="w-3 h-3 fill-current" />
+                          Destacada
+                        </span>
+                      )}
+                      {comic.isBlocked && (
+                        <span className="inline-flex items-center gap-0.5 text-[10px] font-bold text-[#FF5A65] shrink-0">
+                          <Ban className="w-3 h-3" />
+                          Bloqueada
+                        </span>
+                      )}
                       {comic.isMature && (
                         <span className="inline-flex items-center gap-0.5 text-[10px] font-bold text-[#FF7B85] shrink-0">
                           <ShieldAlert className="w-3 h-3" />
@@ -1044,11 +1151,19 @@ export function AuthorStudioView({
                         </span>
                       )}
                     </div>
+                    {comic.isBlocked && comic.blockedReason && (
+                      <p className="text-[11px] text-[#FFB3B9] bg-[#DC323C]/12 px-2.5 py-1.5 rounded-lg leading-snug">
+                        Motivo: {comic.blockedReason}
+                      </p>
+                    )}
                     <p className="text-xs text-[#B0B7CF] tabular-nums">
-                      {comic.status === 'published' ? 'Publicado' : 'Borrador'} · {comic.genre} ·{' '}
-                      {comic.format === 'text' ? 'Solo texto' : 'ComicArt 9:16'} ·{' '}
-                      {comic.episodeCount}{' '}
-                      {comic.episodeCount === 1 ? 'capítulo' : 'capítulos'}
+                      {comic.isBlocked
+                        ? 'Bloqueada'
+                        : comic.status === 'published'
+                          ? 'Publicado'
+                          : 'Borrador'}{' '}
+                      · {comic.genre} · {comic.format === 'text' ? 'Solo texto' : 'ComicArt 9:16'} ·{' '}
+                      {comic.episodeCount} {comic.episodeCount === 1 ? 'capítulo' : 'capítulos'}
                     </p>
                     {/* 3 key Wattpad-style reading metrics */}
                     <p className="text-[11px] text-[#F4C96B] inline-flex flex-wrap items-center gap-x-2 gap-y-0.5 tabular-nums">

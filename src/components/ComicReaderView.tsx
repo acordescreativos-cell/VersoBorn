@@ -33,6 +33,7 @@ import { SwipeHintOverlay } from './SwipeHintOverlay';
 interface ComicReaderViewProps {
   comic: ComicWork;
   readerId?: string | null;
+  disableReadTracking?: boolean;
   onBack: () => void;
   onGoHome: () => void;
   isFavorite: boolean;
@@ -123,6 +124,7 @@ function clamp(v: number, min: number, max: number): number {
 export function ComicReaderView({
   comic,
   readerId = null,
+  disableReadTracking = false,
   onBack,
   onGoHome,
   isFavorite,
@@ -420,7 +422,7 @@ export function ComicReaderView({
 
   // === Wattpad-style Cover Displacement Read Trigger (never counts just landing on cover) ===
   useEffect(() => {
-    if (comic.status !== 'published') return;
+    if (disableReadTracking || comic.status !== 'published') return;
     if (!currentPage) return;
     if (
       currentPage.kind !== 'panel' &&
@@ -439,7 +441,7 @@ export function ComicReaderView({
       episodeId: epId,
       readerId,
     });
-  }, [comic.comicId, comic.status, currentPage, readerId]);
+  }, [comic.comicId, comic.status, currentPage, disableReadTracking, readerId]);
 
   // === Engaged Readers Timer (batched every 30s, signed-in readers only, visible tab, past cover) ===
   const isReadingContent =
@@ -448,7 +450,7 @@ export function ComicReaderView({
     currentPage?.kind === 'note';
 
   useEffect(() => {
-    if (!readerId || comic.status !== 'published' || !isReadingContent) return;
+    if (disableReadTracking || !readerId || comic.status !== 'published' || !isReadingContent) return;
 
     const flush = (minSeconds: number) => {
       const accumulated = pendingEngagedSecRef.current;
@@ -474,7 +476,7 @@ export function ComicReaderView({
       window.clearInterval(interval);
       flush(10);
     };
-  }, [comic.comicId, comic.status, isReadingContent, readerId]);
+  }, [comic.comicId, comic.status, disableReadTracking, isReadingContent, readerId]);
 
   /**
    * Gently settles the active paper sheet from its current curl fraction to `endCurl`

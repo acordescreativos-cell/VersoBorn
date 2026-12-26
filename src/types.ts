@@ -37,7 +37,36 @@ export type AppView =
   | 'publish-promo'
   | 'register'
   | 'studio'
-  | 'reader';
+  | 'reader'
+  | 'admin';
+
+export type ModerationSeverity = 'warning' | 'urgent' | 'blocked';
+
+export const MODERATION_REASON_CATEGORIES = [
+  'Contenido ilegal',
+  'Violencia extrema',
+  'Contenido +18 sin etiquetar',
+  'Derechos de autor',
+  'Acoso / odio',
+  'Otro',
+] as const;
+
+export type ModerationReasonCategory = (typeof MODERATION_REASON_CATEGORIES)[number];
+
+export interface ModerationNotice {
+  noticeId: string;
+  authorId: string;
+  authorName: string;
+  authorHandle: string;
+  comicId: string;
+  comicTitle: string;
+  severity: ModerationSeverity;
+  reasonCategory: ModerationReasonCategory;
+  message: string;
+  readByAuthor: boolean;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
 
 export interface AuthorProfile {
   authorId: string;
@@ -111,6 +140,9 @@ export interface ComicWork {
   coverUrl: string;
   episodeCount: number;
   isMature?: boolean;
+  isFeatured?: boolean;
+  isBlocked?: boolean;
+  blockedReason?: string;
   tags?: string[];
   readsCount?: number;
   uniqueReadersCount?: number;
@@ -223,6 +255,9 @@ export const LIMITS = {
   tagMin: 2,
   tagMax: 30,
   engagedThresholdSeconds: 300,
+  blockedReasonMax: 500,
+  noticeMessageMin: 10,
+  noticeMessageMax: 1500,
 } as const;
 
 export const ID_PATTERN = /^[a-zA-Z0-9_-]+$/;

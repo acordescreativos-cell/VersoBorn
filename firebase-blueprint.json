@@ -131,6 +131,9 @@
         "coverUrl": { "type": "string", "minLength": 0, "maxLength": 200000 },
         "episodeCount": { "type": "number" },
         "isMature": { "type": "boolean", "description": "Adult / +18 content rating flag (Wattpad-style)." },
+        "isFeatured": { "type": "boolean", "description": "Superuser-curated featured work flag." },
+        "isBlocked": { "type": "boolean", "description": "Superuser moderation lock flag hiding the work from public catalog." },
+        "blockedReason": { "type": "string", "minLength": 0, "maxLength": 500, "description": "Reason recorded when a superuser blocks a work." },
         "tags": { "type": "array", "description": "Up to 15 '#' discovery hashtags normalized without leading #." },
         "readsCount": { "type": "number", "description": "Total chapter reads across signed-in and guest readers." },
         "uniqueReadersCount": { "type": "number", "description": "Signed-in unique readers per 24h window." },
@@ -194,17 +197,38 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["panelId", "episodeId", "comicId", "authorId", "order", "imageUrl", "caption", "createdAt", "updatedAt"]
+    },
+    "ModerationNotice": {
+      "title": "ModerationNotice",
+      "description": "Private moderation warning or block notice sent by the superuser to an author.",
+      "type": "object",
+      "properties": {
+        "noticeId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "authorId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "authorName": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "authorHandle": { "type": "string", "minLength": 3, "maxLength": 40, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "comicId": { "type": "string", "minLength": 0, "maxLength": 128 },
+        "comicTitle": { "type": "string", "minLength": 0, "maxLength": 100 },
+        "severity": { "type": "string", "enum": ["warning", "urgent", "blocked"] },
+        "reasonCategory": { "type": "string", "enum": ["Contenido ilegal", "Violencia extrema", "Contenido +18 sin etiquetar", "Derechos de autor", "Acoso / odio", "Otro"] },
+        "message": { "type": "string", "minLength": 10, "maxLength": 1500 },
+        "readByAuthor": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["noticeId", "authorId", "authorName", "authorHandle", "comicId", "comicTitle", "severity", "reasonCategory", "message", "readByAuthor", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
     "/authors/{authorId}": { "schema": { "$ref": "#/entities/Author" }, "description": "Public creator profiles without PII." },
-    "/authors/{authorId}/private/{infoId}": { "schema": { "$ref": "#/entities/AuthorPrivateInfo" }, "description": "Private PII document strictly owned by the author." },
+    "/authors/{authorId}/private/{infoId}": { "schema": { "$ref": "#/entities/AuthorPrivateInfo" }, "description": "Private PII document strictly owned by the author (single-doc get also allowed for superuser)." },
     "/readers/{readerId}": { "schema": { "$ref": "#/entities/ReaderProfile" }, "description": "Public reader profiles with custom avatar and bio." },
     "/readers/{readerId}/private/{infoId}": { "schema": { "$ref": "#/entities/ReaderPrivateInfo" }, "description": "Private reader PII document strictly owned by the reader." },
     "/readers/{readerId}/favorites/{comicId}": { "schema": { "$ref": "#/entities/FavoriteComic" }, "description": "Saved favorite works belonging to a reader." },
     "/readers/{readerId}/following/{authorId}": { "schema": { "$ref": "#/entities/FollowedAuthor" }, "description": "Authors followed by a reader for in-profile notifications." },
     "/readers/{readerId}/readStats/{comicId}": { "schema": { "$ref": "#/entities/ReaderComicStat" }, "description": "Per-reader reading history for 24h unique and 5min/365d engaged metrics." },
     "/authorUpdates/{updateId}": { "schema": { "$ref": "#/entities/AuthorUpdate" }, "description": "Public activity feed of newly published works and chapters." },
+    "/moderationNotices/{noticeId}": { "schema": { "$ref": "#/entities/ModerationNotice" }, "description": "Private warning/block notices between superuser and targeted authors." },
     "/comics/{comicId}": { "schema": { "$ref": "#/entities/Comic" }, "description": "Text stories and 9:16 ComicArt works." },
     "/comics/{comicId}/episodes/{episodeId}": { "schema": { "$ref": "#/entities/Episode" }, "description": "Episodes/chapters belonging to a work." },
     "/comics/{comicId}/episodes/{episodeId}/panels/{panelId}": { "schema": { "$ref": "#/entities/ComicPanel" }, "description": "Ordered 9:16 JPG/PNG panel images for ComicArt episodes." }

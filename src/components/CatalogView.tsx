@@ -9,6 +9,7 @@ import {
   RefreshCw,
   Search,
   ShieldAlert,
+  Star,
   User,
   X,
 } from 'lucide-react';
@@ -88,6 +89,7 @@ export function CatalogView({
     const cleanQ = isHashSearch ? normalizeTag(rawQ) : rawQ;
 
     const list = comics.filter((c) => {
+      if (c.isBlocked) return false;
       if (selectedGenre !== 'Todos' && c.genre !== selectedGenre) return false;
       if (selectedTag && !(c.tags ?? []).includes(selectedTag)) return false;
       if (cleanQ) {
@@ -410,12 +412,20 @@ export function CatalogView({
                         <h3 className="font-display text-sm sm:text-base font-bold text-[#F7F5F2] leading-snug line-clamp-2 group-hover:text-white">
                           {comic.title}
                         </h3>
-                        {comic.isMature && (
-                          <span className="inline-flex items-center gap-0.5 text-[10px] font-bold text-[#FF7B85] shrink-0 mt-0.5">
-                            <ShieldAlert className="w-3 h-3" />
-                            +18
-                          </span>
-                        )}
+                        <div className="flex items-center gap-1 shrink-0 mt-0.5">
+                          {comic.isFeatured && (
+                            <span className="inline-flex items-center gap-0.5 text-[10px] font-bold text-[#F4C96B]">
+                              <Star className="w-3 h-3 fill-current" />
+                              Destacada
+                            </span>
+                          )}
+                          {comic.isMature && (
+                            <span className="inline-flex items-center gap-0.5 text-[10px] font-bold text-[#FF7B85]">
+                              <ShieldAlert className="w-3 h-3" />
+                              +18
+                            </span>
+                          )}
+                        </div>
                       </div>
                       <p className="text-xs text-[#9E9BA3] truncate">
                         {comic.authorName} · {comic.genre}

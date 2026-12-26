@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { BookOpen, ChevronLeft, ChevronRight, Feather, Pause, Play } from 'lucide-react';
+import { BookOpen, ChevronLeft, ChevronRight, Feather, Pause, Play, ShieldCheck } from 'lucide-react';
 import { SHOWCASE_SLIDES } from '../data/showcase';
 import type { ShowcaseSlide } from '../types';
 import { CoverArtwork } from './CoverArtwork';
@@ -10,6 +10,8 @@ interface HomeShowcaseSlideProps {
   onStartPublish: () => void;
   hasAuthorAccount: boolean;
   onOpenStudio: () => void;
+  isSuperAdmin?: boolean;
+  onOpenAdmin?: () => void;
 }
 
 const SLIDE_DURATION_MS = 6500;
@@ -108,11 +110,28 @@ export function HomeShowcaseSlide({
   onStartPublish,
   hasAuthorAccount,
   onOpenStudio,
+  isSuperAdmin = false,
+  onOpenAdmin,
 }: HomeShowcaseSlideProps) {
   const [activeIndex, setActiveIndex] = useState(0);
   const [paused, setPaused] = useState(false);
   const touchStartX = useRef<number | null>(null);
   const touchDeltaX = useRef<number>(0);
+  const logoTapsRef = useRef<{ count: number; firstAt: number }>({ count: 0, firstAt: 0 });
+
+  const handleLogoTap = () => {
+    if (!onOpenAdmin) return;
+    const now = Date.now();
+    if (now - logoTapsRef.current.firstAt > 3000) {
+      logoTapsRef.current = { count: 1, firstAt: now };
+      return;
+    }
+    logoTapsRef.current.count += 1;
+    if (logoTapsRef.current.count >= 5) {
+      logoTapsRef.current = { count: 0, firstAt: 0 };
+      onOpenAdmin();
+    }
+  };
 
   const total = SHOWCASE_SLIDES.length;
   const activeSlide = SHOWCASE_SLIDES[activeIndex];
@@ -223,9 +242,21 @@ export function HomeShowcaseSlide({
         </div>
 
         <div className="flex items-center justify-between gap-4">
-          <VersoBornLogo size="sm" />
+          <div onClick={handleLogoTap} className="inline-flex items-center">
+            <VersoBornLogo size="sm" />
+          </div>
 
           <div className="flex items-center gap-2 shrink-0">
+            {isSuperAdmin && onOpenAdmin && (
+              <button
+                type="button"
+                onClick={onOpenAdmin}
+                aria-label="Panel privado"
+                className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-full bg-[#111526]/70 border border-[#F4C96B]/40 backdrop-blur-md text-[#F4C96B] hover:bg-[#191F36] transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#F4C96B]"
+              >
+                <ShieldCheck className="w-4 h-4" />
+              </button>
+            )}
             <button
               type="button"
               onClick={() => setPaused((p) => !p)}
