@@ -9,11 +9,13 @@ import {
   ChevronLeft,
   ChevronRight,
   Edit3,
+  Eye,
   ImagePlus,
   Layers,
   LogOut,
   Plus,
   Rocket,
+  ShieldAlert,
   Trash2,
   Upload,
   UserCog,
@@ -29,6 +31,7 @@ import {
   saveComic,
 } from '../services/comicService';
 import { compressCover9x16File, compressPanel9x16File } from '../utils/imageUtils';
+import { formatCompactCount } from '../utils/discoveryAlgorithm';
 import {
   COMIC_GENRES,
   LIMITS,
@@ -45,6 +48,7 @@ import { ComicArtStudioEditorView } from './ComicArtStudioEditorView';
 import { CoverArtwork } from './CoverArtwork';
 import { PayPalBoostModal } from './PayPalBoostModal';
 import { PayPalDonateButton } from './PayPalDonateButton';
+import { TagsAndMatureFields } from './TagsAndMatureFields';
 import { TextStoryEditorView } from './TextStoryEditorView';
 import { WorkTypePickerModal } from './WorkTypePickerModal';
 
@@ -83,6 +87,8 @@ export function AuthorStudioView({
   const [coverNotice, setCoverNotice] = useState<string | null>(null);
   const [uploadingCover, setUploadingCover] = useState(false);
   const [status, setStatus] = useState<ComicStatus>('published');
+  const [isMature, setIsMature] = useState(false);
+  const [tags, setTags] = useState<string[]>([]);
   const [savingComic, setSavingComic] = useState(false);
   const coverInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -139,6 +145,8 @@ export function AuthorStudioView({
     setCoverUrl(comic.coverUrl);
     setCoverNotice(null);
     setStatus(comic.status);
+    setIsMature(Boolean(comic.isMature));
+    setTags(comic.tags ?? []);
     setErrorMsg(null);
     setShowComicForm(true);
     setActiveComicForEpisodes(null);
@@ -185,6 +193,8 @@ export function AuthorStudioView({
         status,
         previousStatus: editingComic?.status,
         coverUrl,
+        isMature,
+        tags,
       });
       setShowComicForm(false);
       await loadMyComics();
@@ -371,21 +381,32 @@ export function AuthorStudioView({
     }
   };
 
-  const handleDeleteEpisode = async (epId: string) => {
+  const handleDeleteEpisode = async (ep: ComicEpisode) => {
     if (!activeComicForEpisodes) return;
     setErrorMsg(null);
+    const epReads = Math.max(0, ep.readsCount ?? 0);
+    const currentComicReads = Math.max(0, activeComicForEpisodes.readsCount ?? 0);
+    const nextComicReads = Math.max(0, currentComicReads - epReads);
     try {
-      await removeComicEpisode(activeComicForEpisodes.comicId, epId, episodes.length);
-      const next = episodes.filter((ep) => ep.episodeId !== epId);
+      await removeComicEpisode(
+        activeComicForEpisodes.comicId,
+        ep.episodeId,
+        episodes.length,
+        epReads,
+        currentComicReads,
+      );
+      const next = episodes.filter((item) => item.episodeId !== ep.episodeId);
       setEpisodes(next);
       setComics((prev) =>
         prev.map((c) =>
           c.comicId === activeComicForEpisodes.comicId
-            ? { ...c, episodeCount: next.length }
+            ? { ...c, episodeCount: next.length, readsCount: nextComicReads }
             : c,
         ),
       );
-      setActiveComicForEpisodes((prev) => (prev ? { ...prev, episodeCount: next.length } : null));
+      setActiveComicForEpisodes((prev) =>
+        prev ? { ...prev, episodeCount: next.length, readsCount: nextComicReads } : null,
+      );
     } catch {
       setErrorMsg('No pudimos eliminar el capítulo.');
     }
@@ -651,6 +672,13 @@ export function AuthorStudioView({
                 />
               </div>
 
+              <TagsAndMatureFields
+                isMature={isMature}
+                onChangeMature={setIsMature}
+                tags={tags}
+                onChangeTags={setTags}
+              />
+
               <div className="flex items-center justify-end gap-2.5 pt-2">
                 <button
                   type="button"
@@ -722,11 +750,13 @@ export function AuthorStudioView({
                             : ep.body
                               ? `${ep.body.trim().split(/\s+/).length} palabras`
                               : 'Sin contenido aún'}
+                        {' · '}
+                        {formatCompactCount(ep.readsCount ?? 0)} lect.
                       </p>
                     </div>
                     <button
                       type="button"
-                      onClick={() => void handleDeleteEpisode(ep.episodeId)}
+                      onClick={() => void handleDeleteEpisode(ep)}
                       aria-label={`Eliminar capítulo ${ep.title}`}
                       className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-lg text-[#B0B7CF] hover:text-[#FF7B85] hover:bg-white/5 cursor-pointer shrink-0"
                     >
@@ -783,7 +813,7 @@ export function AuthorStudioView({
                 <div className="flex flex-col gap-2">
                   <div className="flex items-center justify-between gap-2">
                     <label htmlFor="ep-body" className="text-xs font-medium text-[#D4DAEE]">
-                      Texto del capítulo * (soporta **negrita**, *cursiva*, __subrayado__)
+                      Texto del capítulo * (**negrita**, *cursiva*, __subrayado__ · «-» → «—»)
                     </label>
                     <div className="flex items-center gap-1 shrink-0">
                       {(
@@ -815,8 +845,19 @@ export function AuthorStudioView({
                     required
                     maxLength={LIMITS.episodeBodyMax}
                     value={epBody}
-                    onChange={(e) => setEpBody(e.target.value)}
-                    placeholder="Escribe el contenido de tu capítulo..."
+                    onChange={(e) => {
+                      const el = e.currentTarget;
+                      const nextVal = el.value.replace(/-/g, '—');
+                      const start = el.selectionStart;
+                      const end = el.selectionEnd;
+                      setEpBody(nextVal);
+                      if (nextVal !== el.value) {
+                        window.requestAnimationFrame(() => {
+                          el.setSelectionRange(start, end);
+                        });
+                      }
+                    }}
+                    placeholder="Escribe el contenido de tu capítulo... Al usar «-» se convertirá en «—»."
                     className={`w-full p-4 rounded-xl bg-[#090B14] border border-[#F4C96B]/20 text-sm text-[#F9F4E8] placeholder:text-[#7C84A0] focus:outline-none focus:border-[#F4C96B] leading-relaxed resize-y ${
                       epAlignment === 'center'
                         ? 'text-center'
@@ -992,18 +1033,50 @@ export function AuthorStudioView({
                   </button>
 
                   <div className="flex-1 min-w-0 flex flex-col gap-1.5">
-                    <h4 className="font-display text-base sm:text-lg font-bold leading-snug truncate">
-                      {comic.title}
-                    </h4>
+                    <div className="flex items-center gap-2 min-w-0">
+                      <h4 className="font-display text-base sm:text-lg font-bold leading-snug truncate">
+                        {comic.title}
+                      </h4>
+                      {comic.isMature && (
+                        <span className="inline-flex items-center gap-0.5 text-[10px] font-bold text-[#FF7B85] shrink-0">
+                          <ShieldAlert className="w-3 h-3" />
+                          +18
+                        </span>
+                      )}
+                    </div>
                     <p className="text-xs text-[#B0B7CF] tabular-nums">
                       {comic.status === 'published' ? 'Publicado' : 'Borrador'} · {comic.genre} ·{' '}
                       {comic.format === 'text' ? 'Solo texto' : 'ComicArt 9:16'} ·{' '}
                       {comic.episodeCount}{' '}
                       {comic.episodeCount === 1 ? 'capítulo' : 'capítulos'}
                     </p>
+                    {/* 3 key Wattpad-style reading metrics */}
+                    <p className="text-[11px] text-[#F4C96B] inline-flex flex-wrap items-center gap-x-2 gap-y-0.5 tabular-nums">
+                      <span className="inline-flex items-center gap-1">
+                        <Eye className="w-3 h-3" />
+                        {formatCompactCount(comic.readsCount ?? 0)} lecturas
+                      </span>
+                      <span className="text-[#B0B7CF]">·</span>
+                      <span className="text-[#D4DAEE]">
+                        {formatCompactCount(comic.uniqueReadersCount ?? 0)} únicos
+                      </span>
+                      <span className="text-[#B0B7CF]">·</span>
+                      <span className="text-[#D4DAEE]">
+                        {formatCompactCount(comic.engagedReadersCount ?? 0)} comprometidos
+                      </span>
+                    </p>
                     <p className="text-xs text-[#C9CFE6] line-clamp-2 leading-relaxed">
                       {comic.synopsis}
                     </p>
+                    {comic.tags && comic.tags.length > 0 && (
+                      <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                        {comic.tags.slice(0, 4).map((tag) => (
+                          <span key={tag} className="text-[11px] text-[#8C94B0]">
+                            #{tag}
+                          </span>
+                        ))}
+                      </div>
+                    )}
 
                     {/* Primary TWO buttons required on every published work: Editar & Impulsar */}
                     <div className="grid grid-cols-2 gap-2 pt-2 max-w-xs">

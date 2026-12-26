@@ -4,10 +4,12 @@ import {
   BookOpen,
   ChevronLeft,
   ChevronRight,
+  Eye,
   Heart,
   Home,
   List,
   Share2,
+  ShieldAlert,
   UserCheck,
   UserPlus,
   X,
@@ -16,7 +18,10 @@ import {
   fetchAuthorProfile,
   fetchComicEpisodes,
   fetchEpisodePanels,
+  recordChapterRead,
+  recordEngagedReadProgress,
 } from '../services/comicService';
+import { formatCompactCount } from '../utils/discoveryAlgorithm';
 import { paginateStoryText } from '../utils/textPagination';
 import type { AuthorProfile, ComicEpisode, ComicPanel, ComicWork } from '../types';
 import { AuthorProfileSheet } from './AuthorProfileSheet';
@@ -27,6 +32,7 @@ import { SwipeHintOverlay } from './SwipeHintOverlay';
 
 interface ComicReaderViewProps {
   comic: ComicWork;
+  readerId?: string | null;
   onBack: () => void;
   onGoHome: () => void;
   isFavorite: boolean;
@@ -116,6 +122,7 @@ function clamp(v: number, min: number, max: number): number {
 
 export function ComicReaderView({
   comic,
+  readerId = null,
   onBack,
   onGoHome,
   isFavorite,
@@ -128,6 +135,8 @@ export function ComicReaderView({
   const [authorProfile, setAuthorProfile] = useState<AuthorProfile | null>(null);
   const [panelsByEpisode, setPanelsByEpisode] = useState<Record<string, ComicPanel[]>>({});
   const [loadingInitial, setLoadingInitial] = useState(true);
+  const [matureAccepted, setMatureAccepted] = useState(!comic.isMature);
+  const [localReadsDelta, setLocalReadsDelta] = useState(0);
 
   const [currentIndex, setCurrentIndex] = useState(0);
   const [activeCurl, setActiveCurl] = useState<ActiveCurl | null>(null);
@@ -155,6 +164,8 @@ export function ComicReaderView({
   const activeCurlRef = useRef<ActiveCurl | null>(null);
   const rafRef = useRef<number | null>(null);
   const fetchingEpisodeIdsRef = useRef<Set<string>>(new Set());
+  const countedEpisodeIdsRef = useRef<Set<string>>(new Set());
+  const pendingEngagedSecRef = useRef(0);
 
   const dragRef = useRef<{
     pointerId: number;
@@ -231,7 +242,11 @@ export function ComicReaderView({
     setShowChaptersSheet(false);
     setShowShareSheet(false);
     setPanelsByEpisode({});
+    setMatureAccepted(!comic.isMature);
+    setLocalReadsDelta(0);
     fetchingEpisodeIdsRef.current.clear();
+    countedEpisodeIdsRef.current.clear();
+    pendingEngagedSecRef.current = 0;
 
     const loadBook = async () => {
       setLoadingInitial(true);
@@ -403,6 +418,64 @@ export function ComicReaderView({
     }
   }, [safeIndex, pages]);
 
+  // === Wattpad-style Cover Displacement Read Trigger (never counts just landing on cover) ===
+  useEffect(() => {
+    if (comic.status !== 'published') return;
+    if (!currentPage) return;
+    if (
+      currentPage.kind !== 'panel' &&
+      currentPage.kind !== 'text' &&
+      currentPage.kind !== 'note'
+    ) {
+      return;
+    }
+    const epId = currentPage.episodeId;
+    if (!epId || countedEpisodeIdsRef.current.has(epId)) return;
+
+    countedEpisodeIdsRef.current.add(epId);
+    setLocalReadsDelta((prev) => prev + 1);
+    void recordChapterRead({
+      comicId: comic.comicId,
+      episodeId: epId,
+      readerId,
+    });
+  }, [comic.comicId, comic.status, currentPage, readerId]);
+
+  // === Engaged Readers Timer (batched every 30s, signed-in readers only, visible tab, past cover) ===
+  const isReadingContent =
+    currentPage?.kind === 'panel' ||
+    currentPage?.kind === 'text' ||
+    currentPage?.kind === 'note';
+
+  useEffect(() => {
+    if (!readerId || comic.status !== 'published' || !isReadingContent) return;
+
+    const flush = (minSeconds: number) => {
+      const accumulated = pendingEngagedSecRef.current;
+      if (accumulated >= minSeconds) {
+        pendingEngagedSecRef.current = 0;
+        void recordEngagedReadProgress({
+          comicId: comic.comicId,
+          readerId,
+          addedSeconds: accumulated,
+        });
+      }
+    };
+
+    const interval = window.setInterval(() => {
+      if (document.visibilityState !== 'visible') return;
+      pendingEngagedSecRef.current += 1;
+      if (pendingEngagedSecRef.current >= 30) {
+        flush(30);
+      }
+    }, 1000);
+
+    return () => {
+      window.clearInterval(interval);
+      flush(10);
+    };
+  }, [comic.comicId, comic.status, isReadingContent, readerId]);
+
   /**
    * Gently settles the active paper sheet from its current curl fraction to `endCurl`
    * using requestAnimationFrame ease-out (proportional duration so releasing at 80% finishes quickly & softly).
@@ -442,6 +515,9 @@ export function ComicReaderView({
   // Triggered by arrow buttons or keyboard arrows — glides with the exact same soft paper curl
   const turnPageWithCurl = useCallback(
     (direction: 'forward' | 'backward') => {
+      if (direction === 'forward' && safeIndex === 0 && comic.isMature && !matureAccepted) {
+        return;
+      }
       const targetIdx = direction === 'forward' ? safeIndex + 1 : safeIndex - 1;
       if (targetIdx < 0 || targetIdx >= pages.length) return;
       dismissSwipeHint();
@@ -469,7 +545,7 @@ export function ComicReaderView({
       setCurlSync(initial);
       animateCurlTo(initial, direction === 'forward' ? 1 : 0, targetIdx);
     },
-    [safeIndex, pages.length, dismissSwipeHint, setCurlSync, animateCurlTo],
+    [safeIndex, pages.length, comic.isMature, matureAccepted, dismissSwipeHint, setCurlSync, animateCurlTo],
   );
 
   const resolvedAuthor = useMemo<AuthorProfile>(
@@ -509,6 +585,11 @@ export function ComicReaderView({
   }, [turnPageWithCurl, showAuthorSheet, showChaptersSheet, showShareSheet]);
 
   const jumpToEpisode = (episode: ComicEpisode) => {
+    if (comic.isMature && !matureAccepted) {
+      setShowChaptersSheet(false);
+      setShowHud(false);
+      return;
+    }
     cancelAnimation();
     setCurlSync(null);
     void ensureEpisodePanels(episode);
@@ -583,6 +664,7 @@ export function ComicReaderView({
     // Choose direction on initial horizontal move (and gracefully prevent going out of book bounds)
     if (!d.direction) {
       if (dx < 0 && safeIndex < pages.length - 1) {
+        if (safeIndex === 0 && comic.isMature && !matureAccepted) return;
         d.direction = 'forward';
       } else if (dx > 0 && safeIndex > 0) {
         d.direction = 'backward';
@@ -688,26 +770,76 @@ export function ComicReaderView({
               />
             </div>
 
-            <p className="text-[11px] uppercase tracking-[0.18em] text-[#F4C96B] font-medium mb-1.5 text-center">
-              {comic.genre} · {comic.format === 'text' ? 'Solo texto' : 'ComicArt'}
+            <p className="text-[11px] uppercase tracking-[0.18em] text-[#F4C96B] font-medium mb-1.5 text-center inline-flex items-center gap-2">
+              <span>
+                {comic.genre} · {comic.format === 'text' ? 'Solo texto' : 'ComicArt'}
+              </span>
+              {comic.isMature && (
+                <span className="inline-flex items-center gap-0.5 text-[#FF7B85] font-bold">
+                  <ShieldAlert className="w-3 h-3" />
+                  +18
+                </span>
+              )}
             </p>
             <h1 className="font-display text-2xl sm:text-3xl font-extrabold text-[#F9F4E8] text-center text-balance leading-tight drop-shadow mb-1.5">
               {comic.title}
             </h1>
-            <p className="text-sm text-[#D4DAEE] text-center mb-3">
+            <p className="text-sm text-[#D4DAEE] text-center mb-1.5">
               Por <span className="font-semibold text-[#F9F4E8]">{comic.authorName}</span>
+            </p>
+            <p className="text-[11px] text-[#F4C96B]/90 inline-flex items-center gap-1.5 mb-2.5 tabular-nums">
+              <Eye className="w-3.5 h-3.5" />
+              <span>{formatCompactCount((comic.readsCount ?? 0) + localReadsDelta)} lecturas</span>
+              <span className="text-[#8C94B0]">·</span>
+              <span className="text-[#D4DAEE]">
+                {comic.episodeCount} {comic.episodeCount === 1 ? 'capítulo' : 'capítulos'}
+              </span>
             </p>
             <p className="text-xs text-[#C9CFE6] text-center line-clamp-3 max-w-xs leading-relaxed">
               {comic.synopsis}
             </p>
 
-            <p className="mt-6 text-[11px] tracking-[0.14em] uppercase text-[#F4C96B]/85 animate-pulse">
-              {loadingInitial
-                ? 'Abriendo libro...'
-                : episodes.length > 0
-                  ? '← Desliza para empezar'
-                  : 'Próximamente capítulo 1'}
-            </p>
+            {comic.tags && comic.tags.length > 0 && (
+              <div className="mt-2.5 flex flex-wrap justify-center gap-x-2 gap-y-0.5 max-w-xs">
+                {comic.tags.slice(0, 4).map((tag) => (
+                  <span key={tag} className="text-[11px] text-[#9EA7C4]">
+                    #{tag}
+                  </span>
+                ))}
+              </div>
+            )}
+
+            {comic.isMature && !matureAccepted ? (
+              <div
+                data-reader-control="true"
+                className="mt-5 w-full max-w-xs p-3.5 rounded-xl bg-[#191F36]/90 border border-[#DC323C]/50 text-center flex flex-col gap-2.5"
+              >
+                <p className="text-[11px] text-[#FFB3B9] leading-relaxed">
+                  Esta obra está marcada como contenido para adultos (+18). Confirma que eres mayor
+                  de 18 años para empezar a leer.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMatureAccepted(true);
+                    if (pages.length > 1) {
+                      window.setTimeout(() => setCurrentIndex(1), 80);
+                    }
+                  }}
+                  className="w-full min-h-[44px] px-4 rounded-xl bg-[#DC323C] hover:bg-[#EE444F] text-xs font-bold text-white cursor-pointer"
+                >
+                  Soy mayor de 18 · Entrar a leer
+                </button>
+              </div>
+            ) : (
+              <p className="mt-6 text-[11px] tracking-[0.14em] uppercase text-[#F4C96B]/85 animate-pulse">
+                {loadingInitial
+                  ? 'Abriendo libro...'
+                  : episodes.length > 0
+                    ? '← Desliza para empezar'
+                    : 'Próximamente capítulo 1'}
+              </p>
+            )}
           </div>
         </div>
       );

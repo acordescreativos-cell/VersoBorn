@@ -56,12 +56,39 @@ service cloud.firestore {
         'Ciencia ficción',
         'Acción',
         'Fantasía oscura',
+        'Romance',
+        'Misterio',
+        'Suspense / Thriller',
         'Aventura',
         'Drama',
         'Horror',
+        'Paranormal',
+        'Novela juvenil',
+        'Ficción histórica',
+        'Distopía',
+        'Realismo mágico',
         'Comedia',
+        'Slice of Life',
+        'Poesía',
+        'Fanfiction',
+        'No ficción',
         'Otro'
       ];
+    }
+
+    function isValidTags(tags) {
+      return tags is list
+        && tags.size() <= 15
+        && (tags.size() == 0 || (tags[0] is string && tags[0].size() >= 1 && tags[0].size() <= 30));
+    }
+
+    function isValidCount(val) {
+      return val is int && val >= 0 && val <= 100000000;
+    }
+
+    function isMetricIncrementOne(key) {
+      return !(key in incoming().diff(existing()).affectedKeys())
+        || (incoming()[key] is int && incoming()[key] == existing().get(key, 0) + 1);
     }
 
     function isValidStatus(status) {
@@ -199,6 +226,21 @@ service cloud.firestore {
         && data.createdAt is timestamp;
     }
 
+    function isValidReadStat(data, readerId, comicId) {
+      return data.keys().hasAll(['comicId', 'readerId', 'lastUniqueDayKey', 'engagedSeconds', 'lastReadAt', 'updatedAt'])
+        && data.keys().hasOnly(['comicId', 'readerId', 'lastUniqueDayKey', 'engagedSeconds', 'engagedAt', 'lastReadAt', 'updatedAt'])
+        && data.comicId == comicId
+        && isValidId(data.comicId)
+        && data.readerId == readerId
+        && data.readerId == request.auth.uid
+        && isValidId(data.readerId)
+        && data.lastUniqueDayKey is string && data.lastUniqueDayKey.size() <= 20
+        && data.engagedSeconds is int && data.engagedSeconds >= 0 && data.engagedSeconds <= 1000000
+        && (!('engagedAt' in data) || data.engagedAt is timestamp)
+        && data.lastReadAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
     function isValidComic(data, comicId) {
       return data.keys().hasAll([
           'comicId',
@@ -228,6 +270,13 @@ service cloud.firestore {
           'language',
           'coverUrl',
           'episodeCount',
+          'isMature',
+          'tags',
+          'readsCount',
+          'uniqueReadersCount',
+          'engagedReadersCount',
+          'favoritesCount',
+          'recentReadsCount',
           'createdAt',
           'updatedAt'
         ])
@@ -245,6 +294,13 @@ service cloud.firestore {
         && data.language is string && data.language.size() >= 2 && data.language.size() <= 10
         && isValidImageSource(data.coverUrl, 200000)
         && data.episodeCount is int && data.episodeCount >= 0 && data.episodeCount <= 500
+        && (!('isMature' in data) || data.isMature is bool)
+        && (!('tags' in data) || isValidTags(data.tags))
+        && (!('readsCount' in data) || isValidCount(data.readsCount))
+        && (!('uniqueReadersCount' in data) || isValidCount(data.uniqueReadersCount))
+        && (!('engagedReadersCount' in data) || isValidCount(data.engagedReadersCount))
+        && (!('favoritesCount' in data) || isValidCount(data.favoritesCount))
+        && (!('recentReadsCount' in data) || isValidCount(data.recentReadsCount))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -271,6 +327,7 @@ service cloud.firestore {
           'body',
           'alignment',
           'panelCount',
+          'readsCount',
           'pageUrls',
           'createdAt',
           'updatedAt'
@@ -287,6 +344,7 @@ service cloud.firestore {
         && (!('body' in data) || (data.body is string && data.body.size() <= 12000))
         && (!('alignment' in data) || isValidAlignment(data.alignment))
         && (!('panelCount' in data) || (data.panelCount is int && data.panelCount >= 0 && data.panelCount <= 100))
+        && (!('readsCount' in data) || isValidCount(data.readsCount))
         && data.pageUrls is list
         && data.pageUrls.size() <= 10
         && (data.pageUrls.size() == 0 || (
@@ -518,6 +576,34 @@ service cloud.firestore {
           && isValidId(authorId)
           && isOwner(readerId);
       }
+
+      match /readStats/{comicId} {
+        allow get: if isVerifiedUser() && isValidId(readerId) && isValidId(comicId) && isOwner(readerId);
+        allow list: if isVerifiedUser() && isValidId(readerId) && isOwner(readerId);
+
+        allow create: if isVerifiedUser()
+          && isValidId(readerId)
+          && isValidId(comicId)
+          && isOwner(readerId)
+          && isValidReadStat(incoming(), readerId, comicId)
+          && incoming().lastReadAt == request.time
+          && incoming().updatedAt == request.time
+          && isParentComicPublished(comicId);
+
+        allow update: if isVerifiedUser()
+          && isValidId(readerId)
+          && isValidId(comicId)
+          && isOwner(readerId)
+          && isValidReadStat(incoming(), readerId, comicId)
+          && incoming().readerId == existing().readerId
+          && incoming().comicId == existing().comicId
+          && incoming().updatedAt == request.time;
+
+        allow delete: if isVerifiedUser()
+          && isValidId(readerId)
+          && isValidId(comicId)
+          && isOwner(readerId);
+      }
     }
 
     // === Public Author Updates Feed (NO PII) ===
@@ -558,32 +644,63 @@ service cloud.firestore {
         && incoming().updatedAt == request.time
         && exists(/databases/$(database)/documents/authors/$(request.auth.uid));
 
-      allow update: if isVerifiedUser()
-        && isValidId(comicId)
-        && isValidComic(incoming(), comicId)
+      allow update: if isValidId(comicId)
         && (
-          existing().authorId == request.auth.uid
-          && incoming().authorId == existing().authorId
-          && incoming().comicId == existing().comicId
-          && incoming().createdAt == existing().createdAt
-          && incoming().updatedAt == request.time
-          && (
-            incoming().diff(existing()).affectedKeys().hasOnly([
-              'title',
-              'synopsis',
-              'genre',
-              'format',
-              'status',
-              'language',
-              'coverUrl',
-              'authorName',
-              'authorHandle',
-              'updatedAt'
+          (
+            isVerifiedUser()
+            && isValidComic(incoming(), comicId)
+            && existing().authorId == request.auth.uid
+            && incoming().authorId == existing().authorId
+            && incoming().comicId == existing().comicId
+            && incoming().createdAt == existing().createdAt
+            && incoming().updatedAt == request.time
+            && (
+              incoming().diff(existing()).affectedKeys().hasOnly([
+                'title',
+                'synopsis',
+                'genre',
+                'format',
+                'status',
+                'language',
+                'coverUrl',
+                'authorName',
+                'authorHandle',
+                'isMature',
+                'tags',
+                'updatedAt'
+              ])
+              || incoming().diff(existing()).affectedKeys().hasOnly([
+                'episodeCount',
+                'readsCount',
+                'updatedAt'
+              ])
+            )
+          )
+          || (
+            existing().status == 'published'
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'readsCount',
+              'recentReadsCount',
+              'uniqueReadersCount',
+              'engagedReadersCount'
             ])
-            || incoming().diff(existing()).affectedKeys().hasOnly([
-              'episodeCount',
-              'updatedAt'
-            ])
+            && isMetricIncrementOne('readsCount')
+            && isMetricIncrementOne('recentReadsCount')
+            && (isSignedIn() || !('uniqueReadersCount' in incoming().diff(existing()).affectedKeys()))
+            && (isSignedIn() || !('engagedReadersCount' in incoming().diff(existing()).affectedKeys()))
+            && isMetricIncrementOne('uniqueReadersCount')
+            && isMetricIncrementOne('engagedReadersCount')
+          )
+          || (
+            isVerifiedUser()
+            && existing().status == 'published'
+            && incoming().diff(existing()).affectedKeys().hasOnly(['favoritesCount'])
+            && incoming().favoritesCount is int
+            && incoming().favoritesCount >= 0
+            && (
+              incoming().favoritesCount == existing().get('favoritesCount', 0) + 1
+              || incoming().favoritesCount == existing().get('favoritesCount', 0) - 1
+            )
           )
         );
 
@@ -614,27 +731,36 @@ service cloud.firestore {
           && incoming().updatedAt == request.time
           && isParentComicOwner(comicId);
 
-        allow update: if isVerifiedUser()
-          && isValidId(comicId)
+        allow update: if isValidId(comicId)
           && isValidId(episodeId)
-          && isValidEpisode(incoming(), comicId, episodeId)
-          && existing().authorId == request.auth.uid
-          && incoming().authorId == existing().authorId
-          && incoming().comicId == existing().comicId
-          && incoming().episodeId == existing().episodeId
-          && incoming().createdAt == existing().createdAt
-          && incoming().updatedAt == request.time
-          && incoming().diff(existing()).affectedKeys().hasOnly([
-            'number',
-            'title',
-            'notes',
-            'body',
-            'alignment',
-            'panelCount',
-            'pageUrls',
-            'updatedAt'
-          ])
-          && isParentComicOwner(comicId);
+          && (
+            (
+              isVerifiedUser()
+              && isValidEpisode(incoming(), comicId, episodeId)
+              && existing().authorId == request.auth.uid
+              && incoming().authorId == existing().authorId
+              && incoming().comicId == existing().comicId
+              && incoming().episodeId == existing().episodeId
+              && incoming().createdAt == existing().createdAt
+              && incoming().updatedAt == request.time
+              && incoming().diff(existing()).affectedKeys().hasOnly([
+                'number',
+                'title',
+                'notes',
+                'body',
+                'alignment',
+                'panelCount',
+                'pageUrls',
+                'updatedAt'
+              ])
+              && isParentComicOwner(comicId)
+            )
+            || (
+              isParentComicPublished(comicId)
+              && incoming().diff(existing()).affectedKeys().hasOnly(['readsCount'])
+              && isMetricIncrementOne('readsCount')
+            )
+          );
 
         allow delete: if isVerifiedUser()
           && isValidId(comicId)

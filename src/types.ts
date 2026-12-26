@@ -3,10 +3,22 @@ export const COMIC_GENRES = [
   'Ciencia ficción',
   'Acción',
   'Fantasía oscura',
+  'Romance',
+  'Misterio',
+  'Suspense / Thriller',
   'Aventura',
   'Drama',
   'Horror',
+  'Paranormal',
+  'Novela juvenil',
+  'Ficción histórica',
+  'Distopía',
+  'Realismo mágico',
   'Comedia',
+  'Slice of Life',
+  'Poesía',
+  'Fanfiction',
+  'No ficción',
   'Otro',
 ] as const;
 
@@ -98,6 +110,13 @@ export interface ComicWork {
   language: string;
   coverUrl: string;
   episodeCount: number;
+  isMature?: boolean;
+  tags?: string[];
+  readsCount?: number;
+  uniqueReadersCount?: number;
+  engagedReadersCount?: number;
+  favoritesCount?: number;
+  recentReadsCount?: number;
   createdAt?: unknown;
   updatedAt?: unknown;
 }
@@ -112,8 +131,19 @@ export interface ComicEpisode {
   body?: string;
   alignment?: TextAlignment;
   panelCount?: number;
+  readsCount?: number;
   pageUrls: string[];
   createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export interface ReaderComicStat {
+  comicId: string;
+  readerId: string;
+  lastUniqueDayKey: string;
+  engagedSeconds: number;
+  engagedAt?: unknown;
+  lastReadAt?: unknown;
   updatedAt?: unknown;
 }
 
@@ -189,6 +219,10 @@ export const LIMITS = {
   episodePagesMax: 10,
   episodeNumberMin: 1,
   episodeNumberMax: 500,
+  maxTagsPerWork: 15,
+  tagMin: 2,
+  tagMax: 30,
+  engagedThresholdSeconds: 300,
 } as const;
 
 export const ID_PATTERN = /^[a-zA-Z0-9_-]+$/;

@@ -4,6 +4,7 @@ import {
   doc,
   getDoc,
   getDocs,
+  increment,
   limit,
   orderBy,
   query,
@@ -14,6 +15,7 @@ import {
   writeBatch,
 } from 'firebase/firestore';
 import { db, handleFirestoreError, OperationType } from '../firebase';
+import { normalizeTag } from '../utils/discoveryAlgorithm';
 import {
   DATA_IMAGE_PATTERN,
   HANDLE_PATTERN,
@@ -31,10 +33,24 @@ import {
   type DraftPanelItem,
   type FavoriteComic,
   type FollowedAuthor,
+  type ReaderComicStat,
   type ReaderProfile,
   type TextAlignment,
   type WorkFormat,
 } from '../types';
+
+function sanitizeTags(rawTags?: string[]): string[] {
+  if (!rawTags || rawTags.length === 0) return [];
+  const unique = new Set<string>();
+  for (const tag of rawTags) {
+    const clean = normalizeTag(tag);
+    if (clean.length >= LIMITS.tagMin) {
+      unique.add(clean);
+      if (unique.size >= LIMITS.maxTagsPerWork) break;
+    }
+  }
+  return Array.from(unique);
+}
 
 export function generateSafeId(prefix: string): string {
   const rand = Math.random().toString(36).slice(2, 10);
@@ -293,18 +309,164 @@ export async function addFavoriteComic(
       ...favData,
       addedAt: serverTimestamp(),
     });
+    // Best-effort social signal counter for internal discovery algorithm
+    try {
+      await updateDoc(doc(db, 'comics', comic.comicId), {
+        favoritesCount: increment(1),
+      });
+    } catch {
+      // Non-blocking: never fail favorite save if metric increment is rejected
+    }
     return favData;
   } catch (error) {
     handleFirestoreError(error, OperationType.CREATE, path);
   }
 }
 
-export async function removeFavoriteComic(readerId: string, comicId: string): Promise<void> {
+export async function removeFavoriteComic(
+  readerId: string,
+  comicId: string,
+  currentFavoritesCount?: number,
+): Promise<void> {
   const path = `readers/${readerId}/favorites/${comicId}`;
   try {
     await deleteDoc(doc(db, 'readers', readerId, 'favorites', comicId));
+    if (currentFavoritesCount === undefined || currentFavoritesCount > 0) {
+      try {
+        await updateDoc(doc(db, 'comics', comicId), {
+          favoritesCount: increment(-1),
+        });
+      } catch {
+        // Non-blocking
+      }
+    }
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+// === Wattpad-style Read Metrics (Total Reads, Unique Readers 24h, Engaged Readers 5min/365d) ===
+export interface RecordChapterReadInput {
+  comicId: string;
+  episodeId: string;
+  readerId?: string | null;
+}
+
+export async function recordChapterRead(input: RecordChapterReadInput): Promise<void> {
+  if (!ID_PATTERN.test(input.comicId) || !ID_PATTERN.test(input.episodeId)) return;
+
+  const comicRef = doc(db, 'comics', input.comicId);
+  const episodeRef = doc(db, 'comics', input.comicId, 'episodes', input.episodeId);
+
+  // 1. Total Reads + recent velocity + per-episode reads (counts guests & signed-in readers)
+  try {
+    await Promise.all([
+      updateDoc(comicRef, {
+        readsCount: increment(1),
+        recentReadsCount: increment(1),
+      }),
+      updateDoc(episodeRef, {
+        readsCount: increment(1),
+      }),
+    ]);
+  } catch {
+    // Non-blocking: never interrupt reading experience
+  }
+
+  // 2. Unique Readers (~24h UTC window, signed-in readers only)
+  const readerId = input.readerId ?? '';
+  if (!readerId || !ID_PATTERN.test(readerId)) return;
+
+  const todayKey = new Date().toISOString().slice(0, 10);
+  const statRef = doc(db, 'readers', readerId, 'readStats', input.comicId);
+
+  try {
+    const snap = await getDoc(statRef);
+    const existing = snap.exists() ? (snap.data() as ReaderComicStat) : null;
+    const isNewDailyUnique = !existing || existing.lastUniqueDayKey !== todayKey;
+
+    if (isNewDailyUnique) {
+      const payload: Record<string, unknown> = {
+        comicId: input.comicId,
+        readerId,
+        lastUniqueDayKey: todayKey,
+        engagedSeconds: Math.max(0, Math.floor(existing?.engagedSeconds ?? 0)),
+        lastReadAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      };
+      if (existing?.engagedAt) {
+        payload.engagedAt = existing.engagedAt;
+      }
+      await setDoc(statRef, payload);
+      await updateDoc(comicRef, {
+        uniqueReadersCount: increment(1),
+      });
+    } else {
+      await updateDoc(statRef, {
+        lastReadAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+  } catch {
+    // Non-blocking
+  }
+}
+
+export interface RecordEngagedProgressInput {
+  comicId: string;
+  readerId: string;
+  addedSeconds: number;
+}
+
+export async function recordEngagedReadProgress(
+  input: RecordEngagedProgressInput,
+): Promise<void> {
+  if (!ID_PATTERN.test(input.comicId) || !ID_PATTERN.test(input.readerId)) return;
+  const delta = Math.floor(input.addedSeconds);
+  if (delta <= 0) return;
+
+  const statRef = doc(db, 'readers', input.readerId, 'readStats', input.comicId);
+  const comicRef = doc(db, 'comics', input.comicId);
+  const todayKey = new Date().toISOString().slice(0, 10);
+  const nowSec = Math.floor(Date.now() / 1000);
+  const rollingYearSec = 365 * 86400;
+
+  try {
+    const snap = await getDoc(statRef);
+    const existing = snap.exists() ? (snap.data() as ReaderComicStat) : null;
+    const prevSeconds = Math.max(0, Math.floor(existing?.engagedSeconds ?? 0));
+    const nextSeconds = Math.min(1000000, prevSeconds + delta);
+
+    const prevEngagedSec =
+      (existing?.engagedAt as { seconds?: number } | undefined)?.seconds ?? 0;
+    const qualifiedWithinYear = prevEngagedSec > 0 && nowSec - prevEngagedSec < rollingYearSec;
+    const newlyQualified =
+      nextSeconds >= LIMITS.engagedThresholdSeconds && !qualifiedWithinYear;
+
+    const payload: Record<string, unknown> = {
+      comicId: input.comicId,
+      readerId: input.readerId,
+      lastUniqueDayKey: existing?.lastUniqueDayKey ?? todayKey,
+      engagedSeconds: nextSeconds,
+      lastReadAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    };
+
+    if (newlyQualified) {
+      payload.engagedAt = serverTimestamp();
+    } else if (existing?.engagedAt) {
+      payload.engagedAt = existing.engagedAt;
+    }
+
+    await setDoc(statRef, payload);
+
+    if (newlyQualified) {
+      await updateDoc(comicRef, {
+        engagedReadersCount: increment(1),
+      });
+    }
+  } catch {
+    // Non-blocking
   }
 }
 
@@ -528,6 +690,8 @@ export interface SaveComicInput {
   previousStatus?: ComicStatus;
   language?: string;
   coverUrl: string;
+  isMature?: boolean;
+  tags?: string[];
 }
 
 export async function saveComic(input: SaveComicInput): Promise<ComicWork> {
@@ -535,6 +699,8 @@ export async function saveComic(input: SaveComicInput): Promise<ComicWork> {
   const synopsis = input.synopsis.trim().slice(0, LIMITS.synopsisMax);
   const coverUrl = input.coverUrl.trim();
   const language = (input.language ?? 'es').trim().slice(0, LIMITS.languageMax) || 'es';
+  const isMature = Boolean(input.isMature);
+  const tags = sanitizeTags(input.tags);
 
   if (title.length < LIMITS.titleMin) {
     throw new Error('El título debe tener al menos 2 caracteres.');
@@ -564,6 +730,13 @@ export async function saveComic(input: SaveComicInput): Promise<ComicWork> {
         language,
         coverUrl,
         episodeCount: 0,
+        isMature,
+        tags,
+        readsCount: 0,
+        uniqueReadersCount: 0,
+        engagedReadersCount: 0,
+        favoritesCount: 0,
+        recentReadsCount: 0,
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
@@ -578,6 +751,8 @@ export async function saveComic(input: SaveComicInput): Promise<ComicWork> {
         status: input.status,
         language,
         coverUrl,
+        isMature,
+        tags,
         updatedAt: serverTimestamp(),
       });
     }
@@ -609,6 +784,8 @@ export async function saveComic(input: SaveComicInput): Promise<ComicWork> {
       language,
       coverUrl,
       episodeCount: 0,
+      isMature,
+      tags,
     };
   } catch (error) {
     handleFirestoreError(error, isCreate ? OperationType.CREATE : OperationType.UPDATE, path);
@@ -714,6 +891,7 @@ export async function addComicEpisode(input: CreateEpisodeInput): Promise<ComicE
       body,
       alignment,
       panelCount: 0,
+      readsCount: 0,
       pageUrls: cleanUrls,
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
@@ -756,6 +934,7 @@ export async function addComicEpisode(input: CreateEpisodeInput): Promise<ComicE
       body,
       alignment,
       panelCount: 0,
+      readsCount: 0,
       pageUrls: cleanUrls,
     };
   } catch (error) {
@@ -774,6 +953,8 @@ export interface SaveTextStoryBundleInput {
   chapterBody: string;
   alignment: TextAlignment;
   authorNote?: string;
+  isMature?: boolean;
+  tags?: string[];
 }
 
 export async function saveTextStoryBundle(
@@ -785,6 +966,8 @@ export async function saveTextStoryBundle(
   const chapterTitle = input.chapterTitle.trim().slice(0, LIMITS.titleMax);
   const body = input.chapterBody.trim().slice(0, LIMITS.episodeBodyMax);
   const notes = (input.authorNote ?? '').trim().slice(0, LIMITS.episodeNotesMax);
+  const isMature = Boolean(input.isMature);
+  const tags = sanitizeTags(input.tags);
 
   if (title.length < LIMITS.titleMin) {
     throw new Error('Escribe un título para tu obra (mínimo 2 caracteres).');
@@ -820,6 +1003,13 @@ export async function saveTextStoryBundle(
       language: 'es',
       coverUrl,
       episodeCount: 1,
+      isMature,
+      tags,
+      readsCount: 0,
+      uniqueReadersCount: 0,
+      engagedReadersCount: 0,
+      favoritesCount: 0,
+      recentReadsCount: 0,
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     });
@@ -835,6 +1025,7 @@ export async function saveTextStoryBundle(
       body,
       alignment: input.alignment,
       panelCount: 0,
+      readsCount: 0,
       pageUrls: [],
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
@@ -867,6 +1058,13 @@ export async function saveTextStoryBundle(
       language: 'es',
       coverUrl,
       episodeCount: 1,
+      isMature,
+      tags,
+      readsCount: 0,
+      uniqueReadersCount: 0,
+      engagedReadersCount: 0,
+      favoritesCount: 0,
+      recentReadsCount: 0,
     };
   } catch (error) {
     handleFirestoreError(error, OperationType.CREATE, path);
@@ -883,6 +1081,8 @@ export interface SaveComicArtBundleInput {
   episodeTitle: string;
   episodeNotes: string;
   panels: DraftPanelItem[];
+  isMature?: boolean;
+  tags?: string[];
 }
 
 export async function saveComicArtBundle(
@@ -893,6 +1093,8 @@ export async function saveComicArtBundle(
   const episodeTitle = input.episodeTitle.trim().slice(0, LIMITS.titleMax);
   const notes = input.episodeNotes.trim().slice(0, LIMITS.episodeNotesMax);
   const panels = input.panels.slice(0, LIMITS.maxPanelsPerEpisode);
+  const isMature = Boolean(input.isMature);
+  const tags = sanitizeTags(input.tags);
 
   if (title.length < LIMITS.titleMin) {
     throw new Error('Escribe un título para tu ComicArt (mínimo 2 caracteres).');
@@ -931,6 +1133,13 @@ export async function saveComicArtBundle(
       language: 'es',
       coverUrl,
       episodeCount: 1,
+      isMature,
+      tags,
+      readsCount: 0,
+      uniqueReadersCount: 0,
+      engagedReadersCount: 0,
+      favoritesCount: 0,
+      recentReadsCount: 0,
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     });
@@ -946,6 +1155,7 @@ export async function saveComicArtBundle(
       body: '',
       alignment: 'left',
       panelCount: panels.length,
+      readsCount: 0,
       pageUrls: [],
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
@@ -996,6 +1206,13 @@ export async function saveComicArtBundle(
       language: 'es',
       coverUrl,
       episodeCount: 1,
+      isMature,
+      tags,
+      readsCount: 0,
+      uniqueReadersCount: 0,
+      engagedReadersCount: 0,
+      favoritesCount: 0,
+      recentReadsCount: 0,
     };
   } catch (error) {
     handleFirestoreError(error, OperationType.CREATE, path);
@@ -1045,6 +1262,7 @@ export async function addComicArtEpisodeWithPanels(input: {
       body: '',
       alignment: 'left',
       panelCount: panels.length,
+      readsCount: 0,
       pageUrls: [],
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
@@ -1103,6 +1321,7 @@ export async function addComicArtEpisodeWithPanels(input: {
       body: '',
       alignment: 'left',
       panelCount: panels.length,
+      readsCount: 0,
       pageUrls: [],
     };
   } catch (error) {
@@ -1114,6 +1333,8 @@ export async function removeComicEpisode(
   comicId: string,
   episodeId: string,
   currentEpisodeCount: number,
+  episodeReadsCount = 0,
+  currentComicReadsCount = 0,
 ): Promise<void> {
   const path = `comics/${comicId}/episodes/${episodeId}`;
   try {
@@ -1121,6 +1342,7 @@ export async function removeComicEpisode(
     batch.delete(doc(db, 'comics', comicId, 'episodes', episodeId));
     batch.update(doc(db, 'comics', comicId), {
       episodeCount: Math.max(0, currentEpisodeCount - 1),
+      readsCount: Math.max(0, Math.floor(currentComicReadsCount) - Math.max(0, Math.floor(episodeReadsCount))),
       updatedAt: serverTimestamp(),
     });
     await batch.commit();

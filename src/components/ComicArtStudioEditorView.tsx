@@ -17,6 +17,7 @@ import {
   type ComicWork,
   type DraftPanelItem,
 } from '../types';
+import { TagsAndMatureFields } from './TagsAndMatureFields';
 
 interface ComicArtStudioEditorViewProps {
   author: AuthorProfile;
@@ -37,6 +38,8 @@ export function ComicArtStudioEditorView({
   const [synopsis, setSynopsis] = useState('');
   const [episodeTitle, setEpisodeTitle] = useState('');
   const [episodeNotes, setEpisodeNotes] = useState('');
+  const [isMature, setIsMature] = useState(false);
+  const [tags, setTags] = useState<string[]>([]);
 
   const [uploading, setUploading] = useState(false);
   const [uploadProgress, setUploadProgress] = useState<{ done: number; total: number } | null>(null);
@@ -182,6 +185,8 @@ export function ComicArtStudioEditorView({
         episodeTitle,
         episodeNotes,
         panels,
+        isMature,
+        tags,
       });
       onSaved(saved);
     } catch (err) {
@@ -555,10 +560,17 @@ export function ComicArtStudioEditorView({
                   maxLength={LIMITS.episodeNotesMax}
                   value={episodeNotes}
                   onChange={(e) => setEpisodeNotes(e.target.value)}
-                  placeholder="Hashtags, agradecimientos o fecha del próximo capítulo"
+                  placeholder="Agradecimientos o fecha del próximo capítulo"
                   className="w-full min-h-[44px] px-4 rounded-xl bg-[#090B14] border border-[#F4C96B]/20 text-xs text-[#F9F4E8] placeholder:text-[#7C84A0] focus:outline-none focus:border-[#F4C96B]"
                 />
               </div>
+
+              <TagsAndMatureFields
+                isMature={isMature}
+                onChangeMature={setIsMature}
+                tags={tags}
+                onChangeTags={setTags}
+              />
 
               <div className="grid grid-cols-2 gap-3 pt-2">
                 <button

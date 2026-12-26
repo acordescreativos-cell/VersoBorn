@@ -27,6 +27,7 @@ import {
 } from '../types';
 import { CoverArtwork } from './CoverArtwork';
 import { RichTextRenderer } from './RichTextRenderer';
+import { TagsAndMatureFields } from './TagsAndMatureFields';
 
 interface TextStoryEditorViewProps {
   author: AuthorProfile;
@@ -47,8 +48,11 @@ export function TextStoryEditorView({
   const [chapterBody, setChapterBody] = useState('');
   const [authorNote, setAuthorNote] = useState('');
   const [alignment, setAlignment] = useState<TextAlignment>('left');
+  const [isMature, setIsMature] = useState(false);
+  const [tags, setTags] = useState<string[]>([]);
 
   const [mode, setMode] = useState<'write' | 'preview'>('write');
+  const [showFormatToolbar, setShowFormatToolbar] = useState(true);
   const [showDetails, setShowDetails] = useState(true);
   const [uploadingCover, setUploadingCover] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -121,6 +125,8 @@ export function TextStoryEditorView({
         chapterBody,
         alignment,
         authorNote,
+        isMature,
+        tags,
       });
       onSaved(saved);
     } catch (err) {
@@ -184,85 +190,17 @@ export function TextStoryEditorView({
           </div>
         </div>
 
-        {/* Formatting toolbar + Write / Preview toggle */}
-        <div className="max-w-4xl mx-auto px-3 sm:px-6 pb-2.5 flex items-center justify-between gap-2 overflow-x-auto no-scrollbar">
-          <div className="flex items-center gap-1 shrink-0">
-            <button
-              type="button"
-              onClick={() => wrapSelection('**', '**', 'negrita')}
-              aria-label="Negrita"
-              className="min-h-[36px] min-w-[36px] rounded-lg bg-[#111526] hover:bg-[#191F36] text-[#F9F4E8] flex items-center justify-center cursor-pointer"
-            >
-              <Bold className="w-4 h-4" />
-            </button>
-            <button
-              type="button"
-              onClick={() => wrapSelection('*', '*', 'cursiva')}
-              aria-label="Cursiva"
-              className="min-h-[36px] min-w-[36px] rounded-lg bg-[#111526] hover:bg-[#191F36] text-[#F9F4E8] flex items-center justify-center cursor-pointer"
-            >
-              <Italic className="w-4 h-4" />
-            </button>
-            <button
-              type="button"
-              onClick={() => wrapSelection('__', '__', 'subrayado')}
-              aria-label="Subrayado"
-              className="min-h-[36px] min-w-[36px] rounded-lg bg-[#111526] hover:bg-[#191F36] text-[#F9F4E8] flex items-center justify-center cursor-pointer"
-            >
-              <Underline className="w-4 h-4" />
-            </button>
-
-            <span className="h-5 w-[1px] bg-[#F4C96B]/18 mx-1" aria-hidden="true" />
-
-            <button
-              type="button"
-              onClick={() => setAlignment('left')}
-              aria-label="Alinear a la izquierda"
-              className={`min-h-[36px] min-w-[36px] rounded-lg flex items-center justify-center cursor-pointer ${
-                alignment === 'left'
-                  ? 'bg-[#F4C96B] text-[#090B14]'
-                  : 'bg-[#111526] text-[#B0B7CF] hover:text-white'
-              }`}
-            >
-              <AlignLeft className="w-4 h-4" />
-            </button>
-            <button
-              type="button"
-              onClick={() => setAlignment('center')}
-              aria-label="Centrar texto"
-              className={`min-h-[36px] min-w-[36px] rounded-lg flex items-center justify-center cursor-pointer ${
-                alignment === 'center'
-                  ? 'bg-[#F4C96B] text-[#090B14]'
-                  : 'bg-[#111526] text-[#B0B7CF] hover:text-white'
-              }`}
-            >
-              <AlignCenter className="w-4 h-4" />
-            </button>
-            <button
-              type="button"
-              onClick={() => setAlignment('right')}
-              aria-label="Alinear a la derecha"
-              className={`min-h-[36px] min-w-[36px] rounded-lg flex items-center justify-center cursor-pointer ${
-                alignment === 'right'
-                  ? 'bg-[#F4C96B] text-[#090B14]'
-                  : 'bg-[#111526] text-[#B0B7CF] hover:text-white'
-              }`}
-            >
-              <AlignRight className="w-4 h-4" />
-            </button>
-
-            <span className="h-5 w-[1px] bg-[#F4C96B]/18 mx-1" aria-hidden="true" />
-
-            <button
-              type="button"
-              onClick={insertSceneBreak}
-              aria-label="Insertar separador de escena"
-              className="min-h-[36px] px-2.5 rounded-lg bg-[#111526] hover:bg-[#191F36] text-[#F4C96B] text-xs font-medium inline-flex items-center gap-1 cursor-pointer whitespace-nowrap"
-            >
-              <Sparkles className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">Escena</span>
-            </button>
-          </div>
+        {/* Always-accessible toggle row + Write / Preview switch */}
+        <div className="max-w-4xl mx-auto px-3 sm:px-6 pb-2 flex items-center justify-between gap-3">
+          <label className="inline-flex items-center gap-2 text-xs text-[#D4DAEE] cursor-pointer select-none min-h-[30px]">
+            <input
+              type="checkbox"
+              checked={showFormatToolbar}
+              onChange={(e) => setShowFormatToolbar(e.target.checked)}
+              className="h-4 w-4 rounded accent-[#F4C96B] cursor-pointer shrink-0"
+            />
+            <span>Mostrar barra de formato</span>
+          </label>
 
           <div className="flex items-center gap-1 p-0.5 bg-[#111526] rounded-lg shrink-0">
             <button
@@ -287,6 +225,89 @@ export function TextStoryEditorView({
             </button>
           </div>
         </div>
+
+        {/* Sticky Formatting Toolbar (visible by default, toggleable via checkbox above) */}
+        {showFormatToolbar && (
+          <div className="max-w-4xl mx-auto px-3 sm:px-6 pb-2.5 overflow-x-auto no-scrollbar border-t border-[#F4C96B]/10 pt-2">
+            <div className="flex items-center gap-1 shrink-0">
+              <button
+                type="button"
+                onClick={() => wrapSelection('**', '**', 'negrita')}
+                aria-label="Negrita"
+                className="min-h-[36px] min-w-[36px] rounded-lg bg-[#111526] hover:bg-[#191F36] text-[#F9F4E8] flex items-center justify-center cursor-pointer"
+              >
+                <Bold className="w-4 h-4" />
+              </button>
+              <button
+                type="button"
+                onClick={() => wrapSelection('*', '*', 'cursiva')}
+                aria-label="Cursiva"
+                className="min-h-[36px] min-w-[36px] rounded-lg bg-[#111526] hover:bg-[#191F36] text-[#F9F4E8] flex items-center justify-center cursor-pointer"
+              >
+                <Italic className="w-4 h-4" />
+              </button>
+              <button
+                type="button"
+                onClick={() => wrapSelection('__', '__', 'subrayado')}
+                aria-label="Subrayado"
+                className="min-h-[36px] min-w-[36px] rounded-lg bg-[#111526] hover:bg-[#191F36] text-[#F9F4E8] flex items-center justify-center cursor-pointer"
+              >
+                <Underline className="w-4 h-4" />
+              </button>
+
+              <span className="h-5 w-[1px] bg-[#F4C96B]/18 mx-1" aria-hidden="true" />
+
+              <button
+                type="button"
+                onClick={() => setAlignment('left')}
+                aria-label="Alinear a la izquierda"
+                className={`min-h-[36px] min-w-[36px] rounded-lg flex items-center justify-center cursor-pointer ${
+                  alignment === 'left'
+                    ? 'bg-[#F4C96B] text-[#090B14]'
+                    : 'bg-[#111526] text-[#B0B7CF] hover:text-white'
+                }`}
+              >
+                <AlignLeft className="w-4 h-4" />
+              </button>
+              <button
+                type="button"
+                onClick={() => setAlignment('center')}
+                aria-label="Centrar texto"
+                className={`min-h-[36px] min-w-[36px] rounded-lg flex items-center justify-center cursor-pointer ${
+                  alignment === 'center'
+                    ? 'bg-[#F4C96B] text-[#090B14]'
+                    : 'bg-[#111526] text-[#B0B7CF] hover:text-white'
+                }`}
+              >
+                <AlignCenter className="w-4 h-4" />
+              </button>
+              <button
+                type="button"
+                onClick={() => setAlignment('right')}
+                aria-label="Alinear a la derecha"
+                className={`min-h-[36px] min-w-[36px] rounded-lg flex items-center justify-center cursor-pointer ${
+                  alignment === 'right'
+                    ? 'bg-[#F4C96B] text-[#090B14]'
+                    : 'bg-[#111526] text-[#B0B7CF] hover:text-white'
+                }`}
+              >
+                <AlignRight className="w-4 h-4" />
+              </button>
+
+              <span className="h-5 w-[1px] bg-[#F4C96B]/18 mx-1" aria-hidden="true" />
+
+              <button
+                type="button"
+                onClick={insertSceneBreak}
+                aria-label="Insertar separador de escena"
+                className="min-h-[36px] px-2.5 rounded-lg bg-[#111526] hover:bg-[#191F36] text-[#F4C96B] text-xs font-medium inline-flex items-center gap-1 cursor-pointer whitespace-nowrap"
+              >
+                <Sparkles className="w-3.5 h-3.5" />
+                <span className="hidden sm:inline">Escena</span>
+              </button>
+            </div>
+          </div>
+        )}
       </header>
 
       <main className="flex-1 max-w-3xl w-full mx-auto px-4 sm:px-6 py-5 pb-safe flex flex-col gap-5">
@@ -322,65 +343,74 @@ export function TextStoryEditorView({
           </button>
 
           {showDetails && (
-            <div className="px-4 sm:px-5 pb-5 pt-1 flex flex-col sm:flex-row gap-4 border-t border-[#F4C96B]/12">
-              <div className="flex flex-col items-center gap-2 shrink-0 pt-2">
-                <div className="w-24 aspect-[9/16] rounded-xl overflow-hidden bg-[#090B14] border border-dashed border-[#F4C96B]/30">
-                  <CoverArtwork
-                    src={coverUrl}
-                    alt="Portada"
-                    title={title || 'Obra'}
-                    author={author.displayName}
-                    genre={genre}
+            <div className="px-4 sm:px-5 pb-5 pt-1 flex flex-col gap-4 border-t border-[#F4C96B]/12">
+              <div className="flex flex-col sm:flex-row gap-4">
+                <div className="flex flex-col items-center gap-2 shrink-0 pt-2">
+                  <div className="w-24 aspect-[9/16] rounded-xl overflow-hidden bg-[#090B14] border border-dashed border-[#F4C96B]/30">
+                    <CoverArtwork
+                      src={coverUrl}
+                      alt="Portada"
+                      title={title || 'Obra'}
+                      author={author.displayName}
+                      genre={genre}
+                    />
+                  </div>
+                  <input
+                    ref={coverInputRef}
+                    type="file"
+                    accept="image/jpeg,image/png,image/webp"
+                    onChange={(e) => void handleCoverUpload(e)}
+                    className="hidden"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => coverInputRef.current?.click()}
+                    disabled={uploadingCover}
+                    className="w-24 min-h-[34px] rounded-lg bg-[#191F36] text-[11px] font-medium text-[#F9F4E8] inline-flex items-center justify-center gap-1 cursor-pointer"
+                  >
+                    <Upload className="w-3 h-3" />
+                    <span>{uploadingCover ? '...' : 'Portada'}</span>
+                  </button>
+                </div>
+
+                <div className="flex-1 flex flex-col gap-3 pt-2 min-w-0">
+                  <input
+                    type="text"
+                    maxLength={LIMITS.titleMax}
+                    value={title}
+                    onChange={(e) => setTitle(e.target.value)}
+                    placeholder="Título de la obra *"
+                    className="w-full min-h-[44px] px-3.5 rounded-xl bg-[#090B14] border border-[#F4C96B]/20 text-sm text-[#F9F4E8] placeholder:text-[#7C84A0] focus:outline-none focus:border-[#F4C96B]"
+                  />
+                  <select
+                    value={genre}
+                    onChange={(e) => setGenre(e.target.value as ComicGenre)}
+                    aria-label="Género"
+                    className="w-full min-h-[44px] px-3.5 rounded-xl bg-[#090B14] border border-[#F4C96B]/20 text-sm text-[#F9F4E8] focus:outline-none focus:border-[#F4C96B]"
+                  >
+                    {COMIC_GENRES.map((g) => (
+                      <option key={g} value={g}>
+                        {g}
+                      </option>
+                    ))}
+                  </select>
+                  <textarea
+                    rows={3}
+                    maxLength={LIMITS.synopsisMax}
+                    value={synopsis}
+                    onChange={(e) => setSynopsis(e.target.value)}
+                    placeholder="Sinopsis breve para atrapar a tus lectores * (mín. 10 caracteres)"
+                    className="w-full p-3.5 rounded-xl bg-[#090B14] border border-[#F4C96B]/20 text-sm text-[#F9F4E8] placeholder:text-[#7C84A0] focus:outline-none focus:border-[#F4C96B] resize-none"
                   />
                 </div>
-                <input
-                  ref={coverInputRef}
-                  type="file"
-                  accept="image/jpeg,image/png,image/webp"
-                  onChange={(e) => void handleCoverUpload(e)}
-                  className="hidden"
-                />
-                <button
-                  type="button"
-                  onClick={() => coverInputRef.current?.click()}
-                  disabled={uploadingCover}
-                  className="w-24 min-h-[34px] rounded-lg bg-[#191F36] text-[11px] font-medium text-[#F9F4E8] inline-flex items-center justify-center gap-1 cursor-pointer"
-                >
-                  <Upload className="w-3 h-3" />
-                  <span>{uploadingCover ? '...' : 'Portada'}</span>
-                </button>
               </div>
 
-              <div className="flex-1 flex flex-col gap-3 pt-2 min-w-0">
-                <input
-                  type="text"
-                  maxLength={LIMITS.titleMax}
-                  value={title}
-                  onChange={(e) => setTitle(e.target.value)}
-                  placeholder="Título de la obra *"
-                  className="w-full min-h-[44px] px-3.5 rounded-xl bg-[#090B14] border border-[#F4C96B]/20 text-sm text-[#F9F4E8] placeholder:text-[#7C84A0] focus:outline-none focus:border-[#F4C96B]"
-                />
-                <select
-                  value={genre}
-                  onChange={(e) => setGenre(e.target.value as ComicGenre)}
-                  aria-label="Género"
-                  className="w-full min-h-[44px] px-3.5 rounded-xl bg-[#090B14] border border-[#F4C96B]/20 text-sm text-[#F9F4E8] focus:outline-none focus:border-[#F4C96B]"
-                >
-                  {COMIC_GENRES.map((g) => (
-                    <option key={g} value={g}>
-                      {g}
-                    </option>
-                  ))}
-                </select>
-                <textarea
-                  rows={3}
-                  maxLength={LIMITS.synopsisMax}
-                  value={synopsis}
-                  onChange={(e) => setSynopsis(e.target.value)}
-                  placeholder="Sinopsis breve para atrapar a tus lectores * (mín. 10 caracteres)"
-                  className="w-full p-3.5 rounded-xl bg-[#090B14] border border-[#F4C96B]/20 text-sm text-[#F9F4E8] placeholder:text-[#7C84A0] focus:outline-none focus:border-[#F4C96B] resize-none"
-                />
-              </div>
+              <TagsAndMatureFields
+                isMature={isMature}
+                onChangeMature={setIsMature}
+                tags={tags}
+                onChangeTags={setTags}
+              />
             </div>
           )}
         </section>
@@ -402,8 +432,21 @@ export function TextStoryEditorView({
                 ref={textareaRef}
                 value={chapterBody}
                 maxLength={LIMITS.episodeBodyMax}
-                onChange={(e) => setChapterBody(e.target.value)}
-                placeholder="Empieza a escribir tu historia aquí... Usa la barra superior para **negrita**, *cursiva*, __subrayado__ o separadores de escena ✦."
+                onChange={(e) => {
+                  const el = e.currentTarget;
+                  const nextVal = el.value.replace(/-/g, '—');
+                  const start = el.selectionStart;
+                  const end = el.selectionEnd;
+                  setChapterBody(nextVal);
+                  if (nextVal !== el.value) {
+                    window.requestAnimationFrame(() => {
+                      if (textareaRef.current) {
+                        textareaRef.current.setSelectionRange(start, end);
+                      }
+                    });
+                  }
+                }}
+                placeholder="Empieza a escribir tu historia aquí... Al escribir «-» se convierte automáticamente en raya de diálogo «—»."
                 className={`flex-1 w-full min-h-[340px] bg-transparent text-base sm:text-[17px] leading-[1.85] text-[#EDE8D8] placeholder:text-[#5E6684] focus:outline-none resize-none ${alignClass}`}
               />
 

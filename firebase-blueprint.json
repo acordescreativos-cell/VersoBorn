@@ -65,7 +65,7 @@
         "authorName": { "type": "string", "minLength": 2, "maxLength": 80 },
         "genre": {
           "type": "string",
-          "enum": ["Fantasía", "Ciencia ficción", "Acción", "Fantasía oscura", "Aventura", "Drama", "Horror", "Comedia", "Otro"]
+          "enum": ["Fantasía", "Ciencia ficción", "Acción", "Fantasía oscura", "Romance", "Misterio", "Suspense / Thriller", "Aventura", "Drama", "Horror", "Paranormal", "Novela juvenil", "Ficción histórica", "Distopía", "Realismo mágico", "Comedia", "Slice of Life", "Poesía", "Fanfiction", "No ficción", "Otro"]
         },
         "coverUrl": { "type": "string", "minLength": 0, "maxLength": 200000 },
         "addedAt": { "type": "string", "format": "date-time" }
@@ -119,7 +119,7 @@
         "synopsis": { "type": "string", "minLength": 10, "maxLength": 1200 },
         "genre": {
           "type": "string",
-          "enum": ["Fantasía", "Ciencia ficción", "Acción", "Fantasía oscura", "Aventura", "Drama", "Horror", "Comedia", "Otro"]
+          "enum": ["Fantasía", "Ciencia ficción", "Acción", "Fantasía oscura", "Romance", "Misterio", "Suspense / Thriller", "Aventura", "Drama", "Horror", "Paranormal", "Novela juvenil", "Ficción histórica", "Distopía", "Realismo mágico", "Comedia", "Slice of Life", "Poesía", "Fanfiction", "No ficción", "Otro"]
         },
         "format": {
           "type": "string",
@@ -130,6 +130,13 @@
         "language": { "type": "string", "minLength": 2, "maxLength": 10 },
         "coverUrl": { "type": "string", "minLength": 0, "maxLength": 200000 },
         "episodeCount": { "type": "number" },
+        "isMature": { "type": "boolean", "description": "Adult / +18 content rating flag (Wattpad-style)." },
+        "tags": { "type": "array", "description": "Up to 15 '#' discovery hashtags normalized without leading #." },
+        "readsCount": { "type": "number", "description": "Total chapter reads across signed-in and guest readers." },
+        "uniqueReadersCount": { "type": "number", "description": "Signed-in unique readers per 24h window." },
+        "engagedReadersCount": { "type": "number", "description": "Signed-in readers accumulating >= 5 minutes of reading in 365 days." },
+        "favoritesCount": { "type": "number", "description": "Count of readers saving this work as favorite." },
+        "recentReadsCount": { "type": "number", "description": "Recent read velocity signal for internal discovery ranking." },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -149,11 +156,27 @@
         "body": { "type": "string", "minLength": 0, "maxLength": 12000, "description": "Formatted narrative prose for text-only chapters." },
         "alignment": { "type": "string", "enum": ["left", "center", "right"] },
         "panelCount": { "type": "number", "description": "Count of uploaded 9:16 panel documents in panels subcollection." },
+        "readsCount": { "type": "number", "description": "Total reads recorded for this specific chapter (subtracted when deleted)." },
         "pageUrls": { "type": "array" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["episodeId", "comicId", "authorId", "number", "title", "notes", "pageUrls", "createdAt", "updatedAt"]
+    },
+    "ReaderComicStat": {
+      "title": "ReaderComicStat",
+      "description": "Owner-scoped reading stats per work to track 24h unique reader window and 5-minute/365-day engaged reader threshold.",
+      "type": "object",
+      "properties": {
+        "comicId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "readerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "lastUniqueDayKey": { "type": "string", "minLength": 0, "maxLength": 20 },
+        "engagedSeconds": { "type": "number" },
+        "engagedAt": { "type": "string", "format": "date-time" },
+        "lastReadAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["comicId", "readerId", "lastUniqueDayKey", "engagedSeconds", "lastReadAt", "updatedAt"]
     },
     "ComicPanel": {
       "title": "ComicPanel",
@@ -180,6 +203,7 @@
     "/readers/{readerId}/private/{infoId}": { "schema": { "$ref": "#/entities/ReaderPrivateInfo" }, "description": "Private reader PII document strictly owned by the reader." },
     "/readers/{readerId}/favorites/{comicId}": { "schema": { "$ref": "#/entities/FavoriteComic" }, "description": "Saved favorite works belonging to a reader." },
     "/readers/{readerId}/following/{authorId}": { "schema": { "$ref": "#/entities/FollowedAuthor" }, "description": "Authors followed by a reader for in-profile notifications." },
+    "/readers/{readerId}/readStats/{comicId}": { "schema": { "$ref": "#/entities/ReaderComicStat" }, "description": "Per-reader reading history for 24h unique and 5min/365d engaged metrics." },
     "/authorUpdates/{updateId}": { "schema": { "$ref": "#/entities/AuthorUpdate" }, "description": "Public activity feed of newly published works and chapters." },
     "/comics/{comicId}": { "schema": { "$ref": "#/entities/Comic" }, "description": "Text stories and 9:16 ComicArt works." },
     "/comics/{comicId}/episodes/{episodeId}": { "schema": { "$ref": "#/entities/Episode" }, "description": "Episodes/chapters belonging to a work." },

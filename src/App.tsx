@@ -246,7 +246,7 @@ function AppShell() {
       next.delete(comic.comicId);
       setFavoriteIds(next);
       try {
-        await removeFavoriteComic(user.uid, comic.comicId);
+        await removeFavoriteComic(user.uid, comic.comicId, comic.favoritesCount);
       } catch {
         setFavoriteIds(new Set(favoriteIds));
       }
@@ -439,6 +439,7 @@ function AppShell() {
       {view === 'reader' && selectedComic && (
         <ComicReaderView
           comic={selectedComic}
+          readerId={user?.uid ?? null}
           onBack={() => navigate(readerReturnView)}
           onGoHome={() => navigate('home')}
           isFavorite={favoriteIds.has(selectedComic.comicId)}

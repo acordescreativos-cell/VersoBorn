@@ -1,7 +1,24 @@
 import { useEffect, useMemo, useState } from 'react';
-import { ArrowLeft, BookOpen, Heart, RefreshCw, User } from 'lucide-react';
+import {
+  ArrowLeft,
+  BookOpen,
+  Clock,
+  Eye,
+  Flame,
+  Heart,
+  RefreshCw,
+  Search,
+  ShieldAlert,
+  User,
+  X,
+} from 'lucide-react';
 import { COMIC_GENRES, type ComicGenre, type ComicWork } from '../types';
 import { fetchPublishedComics } from '../services/comicService';
+import {
+  computeDiscoveryScore,
+  formatCompactCount,
+  normalizeTag,
+} from '../utils/discoveryAlgorithm';
 import { CoverArtwork } from './CoverArtwork';
 import { VersoBornLogoMark } from './VersoBornLogo';
 
@@ -16,6 +33,7 @@ interface CatalogViewProps {
 }
 
 type GenreFilter = 'Todos' | ComicGenre;
+type SortMode = 'trending' | 'popular' | 'recent';
 
 export function CatalogView({
   onBack,
@@ -30,6 +48,9 @@ export function CatalogView({
   const [loading, setLoading] = useState(true);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [selectedGenre, setSelectedGenre] = useState<GenreFilter>('Todos');
+  const [sortMode, setSortMode] = useState<SortMode>('trending');
+  const [searchQuery, setSearchQuery] = useState('');
+  const [selectedTag, setSelectedTag] = useState<string | null>(null);
 
   const loadCatalog = async () => {
     setLoading(true);
@@ -48,10 +69,58 @@ export function CatalogView({
     void loadCatalog();
   }, []);
 
+  const popularTags = useMemo(() => {
+    const freq = new Map<string, number>();
+    for (const c of comics) {
+      for (const t of c.tags ?? []) {
+        freq.set(t, (freq.get(t) ?? 0) + 1);
+      }
+    }
+    return Array.from(freq.entries())
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, 8)
+      .map(([tag]) => tag);
+  }, [comics]);
+
   const filteredComics = useMemo(() => {
-    if (selectedGenre === 'Todos') return comics;
-    return comics.filter((c) => c.genre === selectedGenre);
-  }, [comics, selectedGenre]);
+    const rawQ = searchQuery.trim().toLowerCase();
+    const isHashSearch = rawQ.startsWith('#');
+    const cleanQ = isHashSearch ? normalizeTag(rawQ) : rawQ;
+
+    const list = comics.filter((c) => {
+      if (selectedGenre !== 'Todos' && c.genre !== selectedGenre) return false;
+      if (selectedTag && !(c.tags ?? []).includes(selectedTag)) return false;
+      if (cleanQ) {
+        if (isHashSearch) {
+          return (c.tags ?? []).some((t) => t.includes(cleanQ));
+        }
+        const matchTitle = c.title.toLowerCase().includes(cleanQ);
+        const matchAuthor = c.authorName.toLowerCase().includes(cleanQ);
+        const matchTag = (c.tags ?? []).some((t) => t.includes(normalizeTag(cleanQ)));
+        return matchTitle || matchAuthor || matchTag;
+      }
+      return true;
+    });
+
+    const nowSec = Date.now() / 1000;
+    return [...list].sort((a, b) => {
+      if (sortMode === 'popular') {
+        return (b.readsCount ?? 0) - (a.readsCount ?? 0);
+      }
+      if (sortMode === 'recent') {
+        const aSec =
+          (a.updatedAt as { seconds?: number } | undefined)?.seconds ??
+          (a.createdAt as { seconds?: number } | undefined)?.seconds ??
+          0;
+        const bSec =
+          (b.updatedAt as { seconds?: number } | undefined)?.seconds ??
+          (b.createdAt as { seconds?: number } | undefined)?.seconds ??
+          0;
+        return bSec - aSec;
+      }
+      return computeDiscoveryScore(b, nowSec) - computeDiscoveryScore(a, nowSec);
+    });
+  }, [comics, selectedGenre, selectedTag, searchQuery, sortMode]);
 
   const availableGenres = useMemo<GenreFilter[]>(() => {
     const present = new Set<ComicGenre>(comics.map((c) => c.genre));
@@ -92,30 +161,120 @@ export function CatalogView({
           </button>
         </div>
 
-        {/* Genre filter strip when comics are published */}
+        {/* Ranking tabs, search & genre filter strip when comics are published */}
         {!loading && comics.length > 0 && (
-          <div className="max-w-6xl mx-auto px-4 sm:px-6 pb-3 overflow-x-auto no-scrollbar">
-            <div className="flex items-center gap-1.5" role="tablist" aria-label="Filtrar por género">
-              {availableGenres.map((genre) => {
-                const active = selectedGenre === genre;
-                return (
+          <div className="max-w-6xl mx-auto px-4 sm:px-6 pb-3 flex flex-col gap-2.5">
+            <div className="flex flex-col sm:flex-row sm:items-center gap-2.5 justify-between">
+              <div
+                className="flex items-center gap-1.5 overflow-x-auto no-scrollbar"
+                role="tablist"
+                aria-label="Ordenar catálogo"
+              >
+                {(
+                  [
+                    { id: 'trending', label: 'Tendencias', icon: Flame },
+                    { id: 'popular', label: 'Más leídas', icon: Eye },
+                    { id: 'recent', label: 'Recientes', icon: Clock },
+                  ] as const
+                ).map(({ id, label, icon: Icon }) => {
+                  const active = sortMode === id;
+                  return (
+                    <button
+                      key={id}
+                      type="button"
+                      role="tab"
+                      aria-selected={active}
+                      onClick={() => setSortMode(id)}
+                      className={`min-h-[36px] px-3 rounded-lg text-xs font-semibold whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 transition-colors cursor-pointer ${
+                        active
+                          ? 'bg-[#F4C96B] text-[#090B14]'
+                          : 'bg-[#141419] text-[#B8B4C0] hover:text-[#F7F5F2] hover:bg-[#1C1C23]'
+                      }`}
+                    >
+                      <Icon className="w-3.5 h-3.5" />
+                      <span>{label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+
+              <div className="relative w-full sm:w-64 shrink-0">
+                <Search
+                  aria-hidden="true"
+                  className="w-3.5 h-3.5 text-[#8C94B0] absolute left-3 top-1/2 -translate-y-1/2"
+                />
+                <input
+                  type="search"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder="Buscar obra, autor o #etiqueta"
+                  aria-label="Buscar obra, autor o etiqueta"
+                  className="w-full min-h-[38px] pl-8 pr-8 rounded-lg bg-[#141419] border border-white/10 text-sm sm:text-xs text-[#F7F5F2] placeholder:text-[#7D7985] focus:outline-none focus:border-[#F4C96B]"
+                />
+                {searchQuery && (
                   <button
-                    key={genre}
                     type="button"
-                    role="tab"
-                    aria-selected={active}
-                    onClick={() => setSelectedGenre(genre)}
-                    className={`min-h-[36px] px-3.5 rounded-lg text-xs font-medium whitespace-nowrap shrink-0 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E63946] ${
-                      active
-                        ? 'bg-[#F7F5F2] text-[#0A0A0D]'
-                        : 'bg-[#141419] text-[#B8B4C0] hover:text-[#F7F5F2] hover:bg-[#1C1C23]'
-                    }`}
+                    onClick={() => setSearchQuery('')}
+                    aria-label="Limpiar búsqueda"
+                    className="absolute right-2 top-1/2 -translate-y-1/2 p-1 text-[#9E9BA3] hover:text-white cursor-pointer"
                   >
-                    {genre}
+                    <X className="w-3.5 h-3.5" />
                   </button>
-                );
-              })}
+                )}
+              </div>
             </div>
+
+            <div className="overflow-x-auto no-scrollbar">
+              <div className="flex items-center gap-1.5" role="tablist" aria-label="Filtrar por género">
+                {availableGenres.map((genre) => {
+                  const active = selectedGenre === genre;
+                  return (
+                    <button
+                      key={genre}
+                      type="button"
+                      role="tab"
+                      aria-selected={active}
+                      onClick={() => setSelectedGenre(genre)}
+                      className={`min-h-[34px] px-3 rounded-lg text-xs font-medium whitespace-nowrap shrink-0 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E63946] ${
+                        active
+                          ? 'bg-[#F7F5F2] text-[#0A0A0D]'
+                          : 'bg-[#141419] text-[#B8B4C0] hover:text-[#F7F5F2] hover:bg-[#1C1C23]'
+                      }`}
+                    >
+                      {genre}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {popularTags.length > 0 && (
+              <div className="flex items-center gap-2 overflow-x-auto no-scrollbar">
+                <span className="text-[11px] text-[#7D7985] shrink-0">Etiquetas:</span>
+                {selectedTag && (
+                  <button
+                    type="button"
+                    onClick={() => setSelectedTag(null)}
+                    className="text-[11px] font-semibold text-[#F4C96B] inline-flex items-center gap-0.5 shrink-0 cursor-pointer"
+                  >
+                    <span>#{selectedTag}</span>
+                    <X className="w-3 h-3" />
+                  </button>
+                )}
+                {popularTags
+                  .filter((t) => t !== selectedTag)
+                  .map((tag) => (
+                    <button
+                      key={tag}
+                      type="button"
+                      onClick={() => setSelectedTag(tag)}
+                      className="text-[11px] text-[#9E9BA3] hover:text-[#F4C96B] shrink-0 cursor-pointer transition-colors"
+                    >
+                      #{tag}
+                    </button>
+                  ))}
+              </div>
+            )}
           </div>
         )}
       </header>
@@ -184,14 +343,18 @@ export function CatalogView({
           <div className="flex-1 flex flex-col items-center justify-center text-center py-16">
             <BookOpen className="w-8 h-8 text-[#9E9BA3] mb-3" />
             <p className="font-display text-lg font-bold mb-1">
-              Sin obras en {selectedGenre} todavía
+              No encontramos obras con esos filtros
             </p>
             <button
               type="button"
-              onClick={() => setSelectedGenre('Todos')}
+              onClick={() => {
+                setSelectedGenre('Todos');
+                setSelectedTag(null);
+                setSearchQuery('');
+              }}
               className="mt-4 min-h-[44px] px-5 rounded-xl bg-[#1C1C23] text-sm font-medium text-[#F7F5F2] hover:bg-[#25252F] transition-colors cursor-pointer"
             >
-              Ver todos los géneros
+              Limpiar filtros
             </button>
           </div>
         )}
@@ -237,23 +400,54 @@ export function CatalogView({
                     </button>
                   </div>
 
-                  <button
-                    type="button"
-                    onClick={() => onSelectComic(comic)}
-                    className="text-left flex flex-col gap-0.5 px-0.5 cursor-pointer"
-                  >
-                    <h3 className="font-display text-sm sm:text-base font-bold text-[#F7F5F2] leading-snug line-clamp-2 group-hover:text-white">
-                      {comic.title}
-                    </h3>
-                    <p className="text-xs text-[#9E9BA3] truncate">
-                      {comic.authorName} · {comic.genre}
-                    </p>
-                    <p className="text-[11px] text-[#7D7985] tabular-nums">
-                      {comic.episodeCount}{' '}
-                      {comic.episodeCount === 1 ? 'capítulo' : 'capítulos'} ·{' '}
-                      {comic.format === 'text' ? 'Solo texto' : '9:16'}
-                    </p>
-                  </button>
+                  <div className="flex flex-col gap-0.5 px-0.5">
+                    <button
+                      type="button"
+                      onClick={() => onSelectComic(comic)}
+                      className="text-left flex flex-col gap-0.5 cursor-pointer"
+                    >
+                      <div className="flex items-start justify-between gap-1.5">
+                        <h3 className="font-display text-sm sm:text-base font-bold text-[#F7F5F2] leading-snug line-clamp-2 group-hover:text-white">
+                          {comic.title}
+                        </h3>
+                        {comic.isMature && (
+                          <span className="inline-flex items-center gap-0.5 text-[10px] font-bold text-[#FF7B85] shrink-0 mt-0.5">
+                            <ShieldAlert className="w-3 h-3" />
+                            +18
+                          </span>
+                        )}
+                      </div>
+                      <p className="text-xs text-[#9E9BA3] truncate">
+                        {comic.authorName} · {comic.genre}
+                      </p>
+                      <p className="text-[11px] text-[#B8B4C0] inline-flex items-center gap-1.5 tabular-nums">
+                        <span className="inline-flex items-center gap-1 text-[#F4C96B]">
+                          <Eye className="w-3 h-3" />
+                          {formatCompactCount(comic.readsCount ?? 0)}
+                        </span>
+                        <span className="text-[#5E5A68]">·</span>
+                        <span>
+                          {comic.episodeCount}{' '}
+                          {comic.episodeCount === 1 ? 'capítulo' : 'capítulos'} ·{' '}
+                          {comic.format === 'text' ? 'Solo texto' : '9:16'}
+                        </span>
+                      </p>
+                    </button>
+                    {comic.tags && comic.tags.length > 0 && (
+                      <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 pt-0.5">
+                        {comic.tags.slice(0, 2).map((tag) => (
+                          <button
+                            key={tag}
+                            type="button"
+                            onClick={() => setSelectedTag(tag)}
+                            className="text-[11px] text-[#7D7985] hover:text-[#F4C96B] transition-colors cursor-pointer"
+                          >
+                            #{tag}
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </div>
                 </div>
               );
             })}
