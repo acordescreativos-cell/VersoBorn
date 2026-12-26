@@ -17,6 +17,7 @@ import {
   type ComicWork,
   type DraftPanelItem,
 } from '../types';
+import { RoyaltyDisclosureCard } from './RoyaltyDisclosureCard';
 import { TagsAndMatureFields } from './TagsAndMatureFields';
 
 interface ComicArtStudioEditorViewProps {
@@ -571,6 +572,8 @@ export function ComicArtStudioEditorView({
                 tags={tags}
                 onChangeTags={setTags}
               />
+
+              <RoyaltyDisclosureCard />
 
               <div className="grid grid-cols-2 gap-3 pt-2">
                 <button

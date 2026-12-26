@@ -4,6 +4,7 @@ import {
   BookOpen,
   Check,
   ExternalLink,
+  Heart,
   MapPin,
   UserPlus,
   X,
@@ -17,6 +18,7 @@ interface AuthorProfileSheetProps {
   currentComicId: string;
   isFollowing: boolean;
   onToggleFollow: (author: AuthorProfile) => void;
+  onSupportAuthor?: () => void;
   onSelectComic?: (comic: ComicWork) => void;
   onClose: () => void;
 }
@@ -26,6 +28,7 @@ export function AuthorProfileSheet({
   currentComicId,
   isFollowing,
   onToggleFollow,
+  onSupportAuthor,
   onSelectComic,
   onClose,
 }: AuthorProfileSheetProps) {
@@ -132,6 +135,20 @@ export function AuthorProfileSheet({
               </>
             )}
           </button>
+
+          {onSupportAuthor && (
+            <button
+              type="button"
+              onClick={() => {
+                onClose();
+                onSupportAuthor();
+              }}
+              className="w-full min-h-[46px] px-4 rounded-xl bg-gradient-to-r from-[#F4C96B]/20 to-[#DC323C]/20 border border-[#F4C96B]/45 hover:border-[#F4C96B] text-sm font-bold text-[#F4C96B] flex items-center justify-center gap-2 transition-colors cursor-pointer"
+            >
+              <Heart className="w-4 h-4 fill-current shrink-0" />
+              <span>Apoya al autor · $1.99</span>
+            </button>
+          )}
 
           <p className="text-[11px] text-[#B0B7CF] flex items-center justify-center gap-1.5 text-center leading-snug">
             <Bell className="w-3.5 h-3.5 text-[#F4C96B] shrink-0" />

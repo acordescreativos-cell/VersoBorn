@@ -7,6 +7,7 @@ import {
   BarChart3,
   BellRing,
   CheckCircle2,
+  Coins,
   Eye,
   FileText,
   Flame,
@@ -50,6 +51,7 @@ import {
   type ModerationReasonCategory,
   type ModerationSeverity,
 } from '../types';
+import { AdminRoyaltiesTab } from './AdminRoyaltiesTab';
 import { CoverArtwork } from './CoverArtwork';
 import { RichTextRenderer } from './RichTextRenderer';
 
@@ -59,7 +61,7 @@ interface AdminConsoleViewProps {
   onOpenReader: (comic: ComicWork) => void;
 }
 
-type AdminTab = 'overview' | 'rankings' | 'mature' | 'users' | 'notices';
+type AdminTab = 'overview' | 'rankings' | 'mature' | 'users' | 'royalties' | 'notices';
 type RankingSort = 'trending' | 'popular' | 'engaged' | 'recent';
 type ContentFilter = 'all' | 'featured' | 'published' | 'draft' | 'blocked' | 'mature' | 'text' | 'comicart';
 
@@ -590,6 +592,7 @@ export function AdminConsoleView({ user, onBack, onOpenReader }: AdminConsoleVie
                 { id: 'rankings', label: 'Rankings y obras', icon: Flame },
                 { id: 'mature', label: `Moderación +18 (${metrics.matureCount})`, icon: ShieldAlert },
                 { id: 'users', label: `Usuarios (${metrics.totalAuthors + metrics.totalReaders})`, icon: Users },
+                { id: 'royalties', label: 'Distribución de regalías', icon: Coins },
                 { id: 'notices', label: `Avisos (${metrics.totalNotices})`, icon: BellRing },
               ] as const
             ).map(({ id, label, icon: Icon }) => {
@@ -1120,7 +1123,10 @@ export function AdminConsoleView({ user, onBack, onOpenReader }: AdminConsoleVie
           </div>
         )}
 
-        {/* === TAB 5: SENT NOTICES === */}
+        {/* === TAB 5: DIST. DE REGALÍAS === */}
+        {tab === 'royalties' && <AdminRoyaltiesTab onToast={showNoticeToast} />}
+
+        {/* === TAB 6: SENT NOTICES === */}
         {tab === 'notices' && (
           <div className="flex flex-col gap-3">
             {snapshot.notices.length === 0 ? (

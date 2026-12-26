@@ -135,6 +135,94 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidAuthorBankInfo(data, authorId) {
+      return data.keys().hasAll([
+          'authorId',
+          'bankName',
+          'accountHolder',
+          'accountNumber',
+          'accountType',
+          'country',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'authorId',
+          'bankName',
+          'accountHolder',
+          'accountNumber',
+          'accountType',
+          'country',
+          'notes',
+          'updatedAt'
+        ])
+        && data.authorId == authorId
+        && data.authorId == request.auth.uid
+        && isValidId(data.authorId)
+        && data.bankName is string && data.bankName.size() >= 2 && data.bankName.size() <= 100
+        && data.accountHolder is string && data.accountHolder.size() >= 2 && data.accountHolder.size() <= 100
+        && data.accountNumber is string && data.accountNumber.size() >= 4 && data.accountNumber.size() <= 60
+        && data.accountType in ['ahorro', 'corriente']
+        && data.country is string && data.country.size() >= 2 && data.country.size() <= 80
+        && (!('notes' in data) || (data.notes is string && data.notes.size() <= 240))
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidDonation(data, donationId) {
+      return data.keys().hasAll([
+          'donationId',
+          'authorId',
+          'authorName',
+          'authorHandle',
+          'comicId',
+          'comicTitle',
+          'donorId',
+          'donorName',
+          'amount',
+          'authorShare',
+          'platformShare',
+          'concept',
+          'donationDate',
+          'status',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'donationId',
+          'authorId',
+          'authorName',
+          'authorHandle',
+          'comicId',
+          'comicTitle',
+          'donorId',
+          'donorName',
+          'amount',
+          'authorShare',
+          'platformShare',
+          'concept',
+          'donationDate',
+          'status',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.donationId == donationId
+        && isValidId(data.donationId)
+        && isValidId(data.authorId)
+        && data.authorName is string && data.authorName.size() >= 2 && data.authorName.size() <= 80
+        && isValidHandle(data.authorHandle)
+        && isValidId(data.comicId)
+        && data.comicTitle is string && data.comicTitle.size() >= 2 && data.comicTitle.size() <= 100
+        && data.donorId is string && data.donorId.size() <= 128
+        && data.donorName is string && data.donorName.size() <= 80
+        && data.amount == 1.99
+        && data.authorShare == 1.39
+        && data.platformShare == 0.6
+        && data.concept == 'Apoyo al autor'
+        && data.donationDate is string && data.donationDate.size() >= 6 && data.donationDate.size() <= 32
+        && data.status in ['pendiente', 'confirmada', 'pagada', 'rechazada']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
     function isValidReader(data, readerId) {
       return data.keys().hasAll(['readerId', 'displayName', 'handle', 'bio', 'avatarUrl', 'createdAt', 'updatedAt'])
         && data.keys().hasOnly(['readerId', 'displayName', 'handle', 'bio', 'avatarUrl', 'createdAt', 'updatedAt'])
@@ -501,28 +589,47 @@ service cloud.firestore {
       match /private/{infoId} {
         allow get: if isVerifiedUser()
           && isValidId(authorId)
-          && infoId == 'info'
+          && (infoId == 'info' || infoId == 'bank')
           && (isOwner(authorId) || isSuperAdmin());
         allow list: if false;
 
         allow create: if isVerifiedUser()
           && isValidId(authorId)
-          && infoId == 'info'
-          && isValidAuthorPrivateInfo(incoming(), authorId)
+          && (
+            (infoId == 'info' && isValidAuthorPrivateInfo(incoming(), authorId))
+            || (infoId == 'bank' && isValidAuthorBankInfo(incoming(), authorId))
+          )
           && incoming().updatedAt == request.time;
 
         allow update: if isVerifiedUser()
           && isValidId(authorId)
-          && infoId == 'info'
-          && isValidAuthorPrivateInfo(incoming(), authorId)
           && isOwner(authorId)
           && incoming().authorId == existing().authorId
           && incoming().updatedAt == request.time
-          && incoming().diff(existing()).affectedKeys().hasOnly(['email', 'updatedAt']);
+          && (
+            (
+              infoId == 'info'
+              && isValidAuthorPrivateInfo(incoming(), authorId)
+              && incoming().diff(existing()).affectedKeys().hasOnly(['email', 'updatedAt'])
+            )
+            || (
+              infoId == 'bank'
+              && isValidAuthorBankInfo(incoming(), authorId)
+              && incoming().diff(existing()).affectedKeys().hasOnly([
+                'bankName',
+                'accountHolder',
+                'accountNumber',
+                'accountType',
+                'country',
+                'notes',
+                'updatedAt'
+              ])
+            )
+          );
 
         allow delete: if isVerifiedUser()
           && isValidId(authorId)
-          && infoId == 'info'
+          && (infoId == 'info' || infoId == 'bank')
           && isOwner(authorId);
       }
     }
@@ -725,6 +832,30 @@ service cloud.firestore {
         );
 
       allow delete: if isSuperAdmin() && isValidId(noticeId);
+    }
+
+    // === Author Support Donations & Royalty Distribution ($1.99: 70% Author / 30% VersoBorn) ===
+    match /donations/{donationId} {
+      allow get: if isSuperAdmin()
+        || (isValidId(donationId) && isVerifiedUser() && resource.data.authorId == request.auth.uid);
+
+      allow list: if isSuperAdmin()
+        || (isVerifiedUser() && resource.data.authorId == request.auth.uid);
+
+      allow create: if isValidId(donationId)
+        && isValidDonation(incoming(), donationId)
+        && incoming().status == 'pendiente'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && isParentComicPublished(incoming().comicId);
+
+      allow update: if isSuperAdmin()
+        && isValidId(donationId)
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+        && incoming().status in ['pendiente', 'confirmada', 'pagada', 'rechazada']
+        && incoming().updatedAt == request.time;
+
+      allow delete: if isSuperAdmin() && isValidId(donationId);
     }
 
     // === Comic Works & Text Stories ===

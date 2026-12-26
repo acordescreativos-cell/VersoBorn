@@ -68,6 +68,52 @@ export interface ModerationNotice {
   updatedAt?: unknown;
 }
 
+export const ROYALTY_CONFIG = {
+  donationAmount: 1.99,
+  authorShare: 1.39,
+  platformShare: 0.6,
+  authorSharePercent: 70,
+  platformSharePercent: 30,
+  minPayoutUsd: 10,
+  payoutDayOfMonth: 10,
+  concept: 'Apoyo al autor',
+  currency: 'USD',
+  wompiSupportAuthorUrl:
+    'https://pagos.wompi.sv/IntentoPago/Redirect?id=0709af6c-ee7d-40e5-b817-5f97b2cf3360&esWidget=1',
+} as const;
+
+export type DonationStatus = 'pendiente' | 'confirmada' | 'pagada' | 'rechazada';
+
+export interface AuthorDonation {
+  donationId: string;
+  authorId: string;
+  authorName: string;
+  authorHandle: string;
+  comicId: string;
+  comicTitle: string;
+  donorId: string;
+  donorName: string;
+  amount: number;
+  authorShare: number;
+  platformShare: number;
+  concept: string;
+  donationDate: string;
+  status: DonationStatus;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export interface AuthorBankInfo {
+  authorId: string;
+  bankName: string;
+  accountHolder: string;
+  accountNumber: string;
+  accountType: 'ahorro' | 'corriente';
+  country: string;
+  notes?: string;
+  updatedAt?: unknown;
+}
+
 export interface AuthorProfile {
   authorId: string;
   displayName: string;
@@ -258,6 +304,10 @@ export const LIMITS = {
   blockedReasonMax: 500,
   noticeMessageMin: 10,
   noticeMessageMax: 1500,
+  bankNameMax: 100,
+  accountHolderMax: 100,
+  accountNumberMax: 60,
+  bankNotesMax: 240,
 } as const;
 
 export const ID_PATTERN = /^[a-zA-Z0-9_-]+$/;

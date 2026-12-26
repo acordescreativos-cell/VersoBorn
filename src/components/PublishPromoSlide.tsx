@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { ArrowLeft, ArrowRight, ChevronLeft, ChevronRight } from 'lucide-react';
 import { PUBLISH_PROMO_SLIDES } from '../data/showcase';
 import { CoverArtwork } from './CoverArtwork';
-import { PayPalDonateButton } from './PayPalDonateButton';
+import { WompiSupportButton } from './WompiSupportButton';
 import { VersoBornLogoMark } from './VersoBornLogo';
 
 interface PublishPromoSlideProps {
@@ -207,9 +207,9 @@ export function PublishPromoSlide({
         </button>
       </main>
 
-      {/* Voluntary PayPal Donation Footer */}
+      {/* Voluntary Wompi Support Footer */}
       <footer className="relative z-20 px-6 pb-safe pt-2 max-w-md mx-auto w-full">
-        <PayPalDonateButton />
+        <WompiSupportButton />
       </footer>
     </section>
   );

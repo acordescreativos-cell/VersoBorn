@@ -27,6 +27,7 @@ import {
 } from '../types';
 import { CoverArtwork } from './CoverArtwork';
 import { RichTextRenderer } from './RichTextRenderer';
+import { RoyaltyDisclosureCard } from './RoyaltyDisclosureCard';
 import { TagsAndMatureFields } from './TagsAndMatureFields';
 
 interface TextStoryEditorViewProps {
@@ -411,6 +412,8 @@ export function TextStoryEditorView({
                 tags={tags}
                 onChangeTags={setTags}
               />
+
+              <RoyaltyDisclosureCard />
             </div>
           )}
         </section>

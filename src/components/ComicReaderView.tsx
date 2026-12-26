@@ -4,6 +4,7 @@ import {
   BookOpen,
   ChevronLeft,
   ChevronRight,
+  Coins,
   Eye,
   Heart,
   Home,
@@ -28,11 +29,13 @@ import { AuthorProfileSheet } from './AuthorProfileSheet';
 import { CoverArtwork } from './CoverArtwork';
 import { RichTextRenderer } from './RichTextRenderer';
 import { SocialShareBar } from './SocialShareBar';
+import { SupportAuthorModal } from './SupportAuthorModal';
 import { SwipeHintOverlay } from './SwipeHintOverlay';
 
 interface ComicReaderViewProps {
   comic: ComicWork;
   readerId?: string | null;
+  readerName?: string | null;
   disableReadTracking?: boolean;
   onBack: () => void;
   onGoHome: () => void;
@@ -124,6 +127,7 @@ function clamp(v: number, min: number, max: number): number {
 export function ComicReaderView({
   comic,
   readerId = null,
+  readerName = null,
   disableReadTracking = false,
   onBack,
   onGoHome,
@@ -152,6 +156,7 @@ export function ComicReaderView({
   const [showAuthorSheet, setShowAuthorSheet] = useState(false);
   const [showChaptersSheet, setShowChaptersSheet] = useState(false);
   const [showShareSheet, setShowShareSheet] = useState(false);
+  const [showSupportModal, setShowSupportModal] = useState(false);
 
   // TikTok-style right-to-left finger swipe hint
   const [showSwipeHint, setShowSwipeHint] = useState<boolean>(() => {
@@ -996,6 +1001,15 @@ export function ComicReaderView({
 
             <button
               type="button"
+              onClick={() => setShowSupportModal(true)}
+              className="w-full min-h-[48px] px-5 rounded-xl bg-gradient-to-r from-[#F4C96B]/22 to-[#DC323C]/22 border border-[#F4C96B]/50 hover:border-[#F4C96B] text-sm font-bold text-[#F4C96B] flex items-center justify-center gap-2 transition-colors cursor-pointer"
+            >
+              <Coins className="w-4 h-4 shrink-0" />
+              <span>Apoya al autor · $1.99</span>
+            </button>
+
+            <button
+              type="button"
               onClick={onGoHome}
               className="w-full min-h-[48px] px-5 rounded-xl bg-transparent hover:bg-white/5 text-sm font-medium text-[#D4DAEE] flex items-center justify-center gap-2 cursor-pointer"
             >
@@ -1301,6 +1315,25 @@ export function ComicReaderView({
 
           <button
             type="button"
+            onClick={() => {
+              setShowShareSheet(false);
+              setShowChaptersSheet(false);
+              setShowAuthorSheet(false);
+              setShowSupportModal(true);
+            }}
+            aria-label={`Apoya al autor ${comic.authorName}`}
+            className="flex flex-col items-center gap-1 cursor-pointer group"
+          >
+            <span className="w-11 h-11 sm:w-12 sm:h-12 rounded-full bg-gradient-to-br from-[#F4C96B]/90 to-[#DC323C]/90 text-[#090B14] group-hover:brightness-110 flex items-center justify-center shadow-lg transition-all">
+              <Coins className="w-5 h-5" />
+            </span>
+            <span className="text-[10px] sm:text-[11px] font-bold text-[#F4C96B] drop-shadow">
+              Apoyar
+            </span>
+          </button>
+
+          <button
+            type="button"
             onClick={() => setShowShareSheet((prev) => !prev)}
             className="flex flex-col items-center gap-1 cursor-pointer group"
           >
@@ -1515,8 +1548,19 @@ export function ComicReaderView({
           currentComicId={comic.comicId}
           isFollowing={isFollowingAuthor}
           onToggleFollow={onToggleFollowAuthor}
+          onSupportAuthor={() => setShowSupportModal(true)}
           onSelectComic={onSelectComic}
           onClose={() => setShowAuthorSheet(false)}
+        />
+      )}
+
+      {/* === Apoya al autor ($1.99 locked Wompi modal) === */}
+      {showSupportModal && (
+        <SupportAuthorModal
+          comic={comic}
+          donorId={readerId}
+          donorName={readerName}
+          onClose={() => setShowSupportModal(false)}
         />
       )}
     </div>

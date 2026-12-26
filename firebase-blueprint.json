@@ -217,11 +217,51 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["noticeId", "authorId", "authorName", "authorHandle", "comicId", "comicTitle", "severity", "reasonCategory", "message", "readByAuthor", "createdAt", "updatedAt"]
+    },
+    "AuthorBankInfo": {
+      "title": "AuthorBankInfo",
+      "description": "Private banking details strictly owned by the author (single-doc get also allowed for superuser for monthly payouts).",
+      "type": "object",
+      "properties": {
+        "authorId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "bankName": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "accountHolder": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "accountNumber": { "type": "string", "minLength": 4, "maxLength": 60 },
+        "accountType": { "type": "string", "enum": ["ahorro", "corriente"] },
+        "country": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "notes": { "type": "string", "minLength": 0, "maxLength": 240 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["authorId", "bankName", "accountHolder", "accountNumber", "accountType", "country", "updatedAt"]
+    },
+    "AuthorDonation": {
+      "title": "AuthorDonation",
+      "description": "Support donation record ($1.99 fixed: 70% author $1.39 / 30% VersoBorn $0.60) tracked for Distribución de regalías.",
+      "type": "object",
+      "properties": {
+        "donationId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "authorId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "authorName": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "authorHandle": { "type": "string", "minLength": 3, "maxLength": 40, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "comicId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "comicTitle": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "donorId": { "type": "string", "minLength": 0, "maxLength": 128 },
+        "donorName": { "type": "string", "minLength": 0, "maxLength": 80 },
+        "amount": { "type": "number" },
+        "authorShare": { "type": "number" },
+        "platformShare": { "type": "number" },
+        "concept": { "type": "string", "enum": ["Apoyo al autor"] },
+        "donationDate": { "type": "string", "minLength": 6, "maxLength": 32 },
+        "status": { "type": "string", "enum": ["pendiente", "confirmada", "pagada", "rechazada"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["donationId", "authorId", "authorName", "authorHandle", "comicId", "comicTitle", "donorId", "donorName", "amount", "authorShare", "platformShare", "concept", "donationDate", "status", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
     "/authors/{authorId}": { "schema": { "$ref": "#/entities/Author" }, "description": "Public creator profiles without PII." },
-    "/authors/{authorId}/private/{infoId}": { "schema": { "$ref": "#/entities/AuthorPrivateInfo" }, "description": "Private PII document strictly owned by the author (single-doc get also allowed for superuser)." },
+    "/authors/{authorId}/private/{infoId}": { "schema": { "$ref": "#/entities/AuthorPrivateInfo" }, "description": "Private PII ('info') and banking details ('bank') strictly owned by the author (single-doc get also allowed for superuser)." },
     "/readers/{readerId}": { "schema": { "$ref": "#/entities/ReaderProfile" }, "description": "Public reader profiles with custom avatar and bio." },
     "/readers/{readerId}/private/{infoId}": { "schema": { "$ref": "#/entities/ReaderPrivateInfo" }, "description": "Private reader PII document strictly owned by the reader." },
     "/readers/{readerId}/favorites/{comicId}": { "schema": { "$ref": "#/entities/FavoriteComic" }, "description": "Saved favorite works belonging to a reader." },
@@ -229,6 +269,7 @@
     "/readers/{readerId}/readStats/{comicId}": { "schema": { "$ref": "#/entities/ReaderComicStat" }, "description": "Per-reader reading history for 24h unique and 5min/365d engaged metrics." },
     "/authorUpdates/{updateId}": { "schema": { "$ref": "#/entities/AuthorUpdate" }, "description": "Public activity feed of newly published works and chapters." },
     "/moderationNotices/{noticeId}": { "schema": { "$ref": "#/entities/ModerationNotice" }, "description": "Private warning/block notices between superuser and targeted authors." },
+    "/donations/{donationId}": { "schema": { "$ref": "#/entities/AuthorDonation" }, "description": "Locked $1.99 support donations for royalty distribution (70% author / 30% VersoBorn)." },
     "/comics/{comicId}": { "schema": { "$ref": "#/entities/Comic" }, "description": "Text stories and 9:16 ComicArt works." },
     "/comics/{comicId}/episodes/{episodeId}": { "schema": { "$ref": "#/entities/Episode" }, "description": "Episodes/chapters belonging to a work." },
     "/comics/{comicId}/episodes/{episodeId}/panels/{panelId}": { "schema": { "$ref": "#/entities/ComicPanel" }, "description": "Ordered 9:16 JPG/PNG panel images for ComicArt episodes." }

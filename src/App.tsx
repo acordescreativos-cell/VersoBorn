@@ -480,6 +480,7 @@ function AppShell() {
         <ComicReaderView
           comic={selectedComic}
           readerId={user?.uid ?? null}
+          readerName={readerProfile?.displayName ?? user?.displayName ?? null}
           disableReadTracking={readerReturnView === 'admin'}
           onBack={() => navigate(readerReturnView)}
           onGoHome={() => navigate('home')}

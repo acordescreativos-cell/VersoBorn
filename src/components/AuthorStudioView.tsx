@@ -50,10 +50,11 @@ import {
   type TextAlignment,
   type WorkFormat,
 } from '../types';
+import { AuthorBankSection } from './AuthorBankSection';
 import { ComicArtStudioEditorView } from './ComicArtStudioEditorView';
 import { CoverArtwork } from './CoverArtwork';
 import { PayPalBoostModal } from './PayPalBoostModal';
-import { PayPalDonateButton } from './PayPalDonateButton';
+import { WompiSupportButton } from './WompiSupportButton';
 import { TagsAndMatureFields } from './TagsAndMatureFields';
 import { TextStoryEditorView } from './TextStoryEditorView';
 import { WorkTypePickerModal } from './WorkTypePickerModal';
@@ -532,6 +533,8 @@ export function AuthorStudioView({
             </button>
           </div>
         </section>
+
+        <AuthorBankSection authorId={author.authorId} />
 
         {notices.length > 0 && (
           <section className="flex flex-col gap-3" aria-label="Avisos de moderación">
@@ -1261,7 +1264,7 @@ export function AuthorStudioView({
         </section>
 
         <div className="pt-4">
-          <PayPalDonateButton />
+          <WompiSupportButton />
         </div>
       </main>
 
