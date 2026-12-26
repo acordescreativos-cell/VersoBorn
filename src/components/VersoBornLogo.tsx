@@ -4,62 +4,21 @@ interface VersoBornLogoProps {
   className?: string;
 }
 
+export const VERSOBORN_ICON_URL = '/assets/aistudio/Gemini_Generated_Image__3__1ebcb248.jpeg';
+
 export function VersoBornLogoMark({ className = 'w-8 h-8' }: { className?: string }) {
   return (
-    <svg
-      viewBox="0 0 128 128"
-      fill="none"
-      className={className}
+    <span
+      className={`inline-flex items-center justify-center rounded-[22%] overflow-hidden bg-[#0E1016] shrink-0 ${className}`}
       aria-hidden="true"
     >
-      <defs>
-        <linearGradient id="vbm-gold" x1="64" y1="16" x2="64" y2="66" gradientUnits="userSpaceOnUse">
-          <stop offset="0%" stopColor="#FFF2CC" />
-          <stop offset="55%" stopColor="#F4C96B" />
-          <stop offset="100%" stopColor="#D99438" />
-        </linearGradient>
-        <linearGradient id="vbm-crimson" x1="64" y1="64" x2="64" y2="112" gradientUnits="userSpaceOnUse">
-          <stop offset="0%" stopColor="#FF6B73" />
-          <stop offset="45%" stopColor="#DC323C" />
-          <stop offset="100%" stopColor="#7A131C" />
-        </linearGradient>
-        <linearGradient id="vbm-horizon" x1="12" y1="64" x2="116" y2="64" gradientUnits="userSpaceOnUse">
-          <stop offset="0%" stopColor="#DC323C" stopOpacity="0" />
-          <stop offset="28%" stopColor="#DC323C" stopOpacity="0.95" />
-          <stop offset="50%" stopColor="#FFF3D1" />
-          <stop offset="72%" stopColor="#DC323C" stopOpacity="0.95" />
-          <stop offset="100%" stopColor="#DC323C" stopOpacity="0" />
-        </linearGradient>
-      </defs>
-
-      <rect
-        x="4"
-        y="4"
-        width="120"
-        height="120"
-        rx="28"
-        fill="#0D1020"
-        stroke="#F4C96B"
-        strokeOpacity="0.32"
-        strokeWidth="3"
+      <img
+        src={VERSOBORN_ICON_URL}
+        alt=""
+        draggable={false}
+        className="w-full h-full object-cover scale-[1.30] pointer-events-none select-none"
       />
-      <circle cx="64" cy="52" r="28" fill="#F4C96B" fillOpacity="0.16" />
-      <circle cx="64" cy="76" r="22" fill="#DC323C" fillOpacity="0.18" />
-
-      {/* Winged starlight crest (Sky) */}
-      <path d="M64 56 L22 36 L38 56 L64 64 Z" fill="url(#vbm-gold)" />
-      <path d="M64 56 L106 36 L90 56 L64 64 Z" fill="url(#vbm-gold)" />
-      <path d="M64 16 L76 46 L64 64 L52 46 Z" fill="#FFF7DF" />
-
-      {/* Inverted ember reflection (Stranger Things) */}
-      <path d="M64 72 L26 90 L42 72 L64 64 Z" fill="url(#vbm-crimson)" />
-      <path d="M64 72 L102 90 L86 72 L64 64 Z" fill="url(#vbm-crimson)" />
-      <path d="M64 112 L75 82 L64 64 L53 82 Z" fill="url(#vbm-crimson)" />
-
-      {/* Horizon rift */}
-      <rect x="14" y="62.5" width="100" height="3" rx="1.5" fill="url(#vbm-horizon)" />
-      <circle cx="64" cy="64" r="4.5" fill="#FFF7DF" />
-    </svg>
+    </span>
   );
 }
 
