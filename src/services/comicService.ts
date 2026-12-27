@@ -359,19 +359,21 @@ export async function recordChapterRead(input: RecordChapterReadInput): Promise<
   const comicRef = doc(db, 'comics', input.comicId);
   const episodeRef = doc(db, 'comics', input.comicId, 'episodes', input.episodeId);
 
-  // 1. Total Reads + recent velocity + per-episode reads (counts guests & signed-in readers)
-  try {
-    await Promise.all([
-      updateDoc(comicRef, {
-        readsCount: increment(1),
-        recentReadsCount: increment(1),
-      }),
-      updateDoc(episodeRef, {
-        readsCount: increment(1),
-      }),
-    ]);
-  } catch {
-    // Non-blocking: never interrupt reading experience
+  // 1. Total Reads + recent velocity + per-episode reads (counts guests & signed-in readers independently)
+  const results = await Promise.allSettled([
+    updateDoc(comicRef, {
+      readsCount: increment(1),
+      recentReadsCount: increment(1),
+    }),
+    updateDoc(episodeRef, {
+      readsCount: increment(1),
+    }),
+  ]);
+  if (results[0].status === 'rejected') {
+    console.warn('No se pudo incrementar readsCount en comic:', input.comicId, results[0].reason);
+  }
+  if (results[1].status === 'rejected') {
+    console.warn('No se pudo incrementar readsCount en episode:', input.episodeId, results[1].reason);
   }
 
   // 2. Unique Readers (~24h UTC window, signed-in readers only)

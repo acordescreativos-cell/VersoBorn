@@ -319,6 +319,11 @@
         "signedInVisits": { "type": "number" },
         "mobileVisits": { "type": "number" },
         "desktopVisits": { "type": "number" },
+        "internalVisits": { "type": "number", "description": "Owner/admin review visits excluded from real visitor counts." },
+        "botVisits": { "type": "number", "description": "Link-preview crawlers and automated bots excluded from real visitor counts." },
+        "catalogVisits": { "type": "number", "description": "Sessions entering the public catalog." },
+        "workOpens": { "type": "number", "description": "Work cover opens by real visitors (deduped per work per session)." },
+        "chapterReads": { "type": "number", "description": "Chapter reads triggered after turning past the cover (deduped per episode per session)." },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["dayKey", "visits", "uniqueVisitors", "signedInVisits", "mobileVisits", "desktopVisits", "updatedAt"]

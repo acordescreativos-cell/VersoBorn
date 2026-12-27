@@ -103,11 +103,19 @@ service cloud.firestore {
     }
 
     function isTrafficCounterStep(key) {
-      return incoming()[key] is int
-        && (
-          incoming()[key] == existing().get(key, 0)
-          || incoming()[key] == existing().get(key, 0) + 1
+      return !(key in incoming().diff(existing()).affectedKeys())
+        || (
+          incoming()[key] is int
+          && (
+            incoming()[key] == existing().get(key, 0)
+            || incoming()[key] == existing().get(key, 0) + 1
+          )
         );
+    }
+
+    function isTrafficCreateCounter(data, key) {
+      return !(key in data)
+        || (data[key] is int && data[key] >= 0 && data[key] <= 1);
     }
 
     function isValidStatus(status) {
@@ -1075,37 +1083,93 @@ service cloud.firestore {
           'signedInVisits',
           'mobileVisits',
           'desktopVisits',
+          'internalVisits',
+          'botVisits',
+          'catalogVisits',
+          'workOpens',
+          'chapterReads',
           'updatedAt'
         ])
         && incoming().dayKey == dayKey
-        && incoming().visits is int && incoming().visits == 1
-        && incoming().uniqueVisitors is int && incoming().uniqueVisitors >= 0 && incoming().uniqueVisitors <= 1
-        && incoming().signedInVisits is int && incoming().signedInVisits >= 0 && incoming().signedInVisits <= 1
-        && incoming().mobileVisits is int && incoming().mobileVisits >= 0 && incoming().mobileVisits <= 1
-        && incoming().desktopVisits is int && incoming().desktopVisits >= 0 && incoming().desktopVisits <= 1
-        && incoming().mobileVisits + incoming().desktopVisits == 1
+        && isTrafficCreateCounter(incoming(), 'visits')
+        && isTrafficCreateCounter(incoming(), 'uniqueVisitors')
+        && isTrafficCreateCounter(incoming(), 'signedInVisits')
+        && isTrafficCreateCounter(incoming(), 'mobileVisits')
+        && isTrafficCreateCounter(incoming(), 'desktopVisits')
+        && isTrafficCreateCounter(incoming(), 'internalVisits')
+        && isTrafficCreateCounter(incoming(), 'botVisits')
+        && isTrafficCreateCounter(incoming(), 'catalogVisits')
+        && isTrafficCreateCounter(incoming(), 'workOpens')
+        && isTrafficCreateCounter(incoming(), 'chapterReads')
+        && (
+          incoming().get('visits', 0) == 1
+          || incoming().get('internalVisits', 0) == 1
+          || incoming().get('botVisits', 0) == 1
+          || incoming().get('catalogVisits', 0) == 1
+          || incoming().get('workOpens', 0) == 1
+          || incoming().get('chapterReads', 0) == 1
+        )
         && incoming().updatedAt == request.time;
 
       allow update: if isValidTrafficDayKey(dayKey)
-        && incoming().dayKey == existing().dayKey
-        && incoming().diff(existing()).affectedKeys().hasOnly([
-          'dayKey',
-          'visits',
-          'uniqueVisitors',
-          'signedInVisits',
-          'mobileVisits',
-          'desktopVisits',
-          'updatedAt'
-        ])
-        && incoming().visits is int
-        && incoming().visits == existing().get('visits', 0) + 1
-        && isTrafficCounterStep('uniqueVisitors')
-        && isTrafficCounterStep('signedInVisits')
-        && isTrafficCounterStep('mobileVisits')
-        && isTrafficCounterStep('desktopVisits')
-        && (incoming().mobileVisits - existing().get('mobileVisits', 0))
-          + (incoming().desktopVisits - existing().get('desktopVisits', 0)) == 1
-        && incoming().updatedAt == request.time;
+        && (
+          (
+            isSuperAdmin()
+            && incoming().dayKey == existing().dayKey
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'visits',
+              'uniqueVisitors',
+              'signedInVisits',
+              'mobileVisits',
+              'desktopVisits',
+              'internalVisits',
+              'botVisits',
+              'catalogVisits',
+              'workOpens',
+              'chapterReads',
+              'updatedAt'
+            ])
+            && (!('visits' in incoming()) || isValidCount(incoming().visits))
+            && (!('uniqueVisitors' in incoming()) || isValidCount(incoming().uniqueVisitors))
+            && (!('signedInVisits' in incoming()) || isValidCount(incoming().signedInVisits))
+            && (!('mobileVisits' in incoming()) || isValidCount(incoming().mobileVisits))
+            && (!('desktopVisits' in incoming()) || isValidCount(incoming().desktopVisits))
+            && (!('internalVisits' in incoming()) || isValidCount(incoming().internalVisits))
+            && (!('botVisits' in incoming()) || isValidCount(incoming().botVisits))
+            && (!('catalogVisits' in incoming()) || isValidCount(incoming().catalogVisits))
+            && (!('workOpens' in incoming()) || isValidCount(incoming().workOpens))
+            && (!('chapterReads' in incoming()) || isValidCount(incoming().chapterReads))
+            && incoming().updatedAt == request.time
+          )
+          || (
+            incoming().dayKey == existing().dayKey
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'dayKey',
+              'visits',
+              'uniqueVisitors',
+              'signedInVisits',
+              'mobileVisits',
+              'desktopVisits',
+              'internalVisits',
+              'botVisits',
+              'catalogVisits',
+              'workOpens',
+              'chapterReads',
+              'updatedAt'
+            ])
+            && isTrafficCounterStep('visits')
+            && isTrafficCounterStep('uniqueVisitors')
+            && isTrafficCounterStep('signedInVisits')
+            && isTrafficCounterStep('mobileVisits')
+            && isTrafficCounterStep('desktopVisits')
+            && isTrafficCounterStep('internalVisits')
+            && isTrafficCounterStep('botVisits')
+            && isTrafficCounterStep('catalogVisits')
+            && isTrafficCounterStep('workOpens')
+            && isTrafficCounterStep('chapterReads')
+            && incoming().updatedAt == request.time
+          )
+        );
     }
 
     // === Comic Works & Text Stories ===

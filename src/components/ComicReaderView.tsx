@@ -25,6 +25,7 @@ import {
   saveReadingProgress,
   type SaveReadingProgressInput,
 } from '../services/comicService';
+import { recordChapterReadEvent, recordWorkOpen } from '../services/trafficService';
 import { formatCompactCount } from '../utils/discoveryAlgorithm';
 import { paginateStoryText } from '../utils/textPagination';
 import type { AuthorProfile, ComicEpisode, ComicPanel, ComicWork, ReadingProgress } from '../types';
@@ -292,20 +293,29 @@ export function ComicReaderView({
 
     const loadBook = async () => {
       setLoadingInitial(true);
+      if (!disableReadTracking && comic.status === 'published') {
+        void recordWorkOpen(comic.comicId);
+      }
+
+      // Fetch author profile in background — never blocks mobile first-panel painting
+      void fetchAuthorProfile(comic.authorId)
+        .then((author) => {
+          if (active) setAuthorProfile(author);
+        })
+        .catch(() => {});
+
       try {
         const canSyncProgress =
           Boolean(readerId) && !disableReadTracking && comic.status === 'published';
 
-        const [eps, author, savedProgress] = await Promise.all([
+        const [eps, savedProgress] = await Promise.all([
           fetchComicEpisodes(comic.comicId),
-          fetchAuthorProfile(comic.authorId),
           canSyncProgress && readerId
-            ? fetchReadingProgress(readerId, comic.comicId)
+            ? fetchReadingProgress(readerId, comic.comicId).catch(() => null)
             : Promise.resolve(null),
         ]);
         if (!active) return;
         setEpisodes(eps);
-        setAuthorProfile(author);
 
         // Decide whether we should auto-resume where the signed-in reader left off
         const shouldResume = Boolean(
@@ -321,25 +331,28 @@ export function ComicReaderView({
           ? eps.find((e) => e.episodeId === savedProgress?.episodeId) ?? eps[0]
           : eps[0];
 
+        if (shouldResume && savedProgress) {
+          setPendingResume(savedProgress);
+        } else {
+          restoreResolvedRef.current = true;
+        }
+
+        // Release cover & swipe hint immediately while panel images finish streaming in parallel
         if (targetPreloadEp && (targetPreloadEp.panelCount ?? 0) > 0) {
           fetchingEpisodeIdsRef.current.add(targetPreloadEp.episodeId);
-          const fetchedPanels = await fetchEpisodePanels(
+          const panelPromise = fetchEpisodePanels(
             comic.comicId,
             targetPreloadEp.episodeId,
           ).catch(() => []);
+          if (!shouldResume) {
+            setLoadingInitial(false);
+          }
+          const fetchedPanels = await panelPromise;
           if (active) {
             setPanelsByEpisode((prev) => ({
               ...prev,
               [targetPreloadEp.episodeId]: fetchedPanels,
             }));
-          }
-        }
-
-        if (active) {
-          if (shouldResume && savedProgress) {
-            setPendingResume(savedProgress);
-          } else {
-            restoreResolvedRef.current = true;
           }
         }
       } catch {
@@ -520,6 +533,7 @@ export function ComicReaderView({
       episodeId: epId,
       readerId,
     });
+    void recordChapterReadEvent(comic.comicId, epId);
   }, [comic.comicId, comic.status, currentPage, disableReadTracking, readerId]);
 
   // === Engaged Readers Timer (batched every 30s, signed-in readers only, visible tab, past cover) ===
@@ -1125,6 +1139,8 @@ export function ComicReaderView({
             alt={`${comic.title} cap. ${page.episodeNumber}, panel ${page.panelNumber}`}
             referrerPolicy="no-referrer"
             draggable={false}
+            decoding="async"
+            fetchPriority="high"
             className="w-full h-full object-contain pointer-events-none"
           />
 

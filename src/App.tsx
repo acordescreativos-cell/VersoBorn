@@ -27,7 +27,12 @@ import { ComicReaderView } from './components/ComicReaderView';
 import { AdminConsoleView } from './components/AdminConsoleView';
 import { AtmosphereParticles } from './components/AtmosphereParticles';
 import { ADMIN_HASH_ROUTE, isSuperAdminEmail } from './utils/admin';
-import { recordSiteVisit } from './services/trafficService';
+import {
+  applyTrafficModeFromUrl,
+  isOwnTrafficExcluded,
+  recordSiteVisit,
+  setOwnTrafficExcluded,
+} from './services/trafficService';
 
 function AppShell() {
   const [view, setView] = useState<AppView>('home');
@@ -154,13 +159,20 @@ function AppShell() {
   };
 
   useEffect(() => {
+    applyTrafficModeFromUrl();
     const unsubscribe = onAuthStateChanged(auth, (firebaseUser) => {
       setUser(firebaseUser);
+      const isOwnerAdmin = isSuperAdminEmail(firebaseUser?.email, firebaseUser?.emailVerified);
+      if (isOwnerAdmin) {
+        setOwnTrafficExcluded(true);
+      }
       if (!visitTrackedRef.current) {
         visitTrackedRef.current = true;
-        const isOwnerAdmin = isSuperAdminEmail(firebaseUser?.email, firebaseUser?.emailVerified);
-        if (!isOwnerAdmin && window.location.hash !== ADMIN_HASH_ROUTE) {
-          void recordSiteVisit({ isSignedIn: Boolean(firebaseUser) });
+        if (window.location.hash !== ADMIN_HASH_ROUTE) {
+          void recordSiteVisit({
+            isSignedIn: Boolean(firebaseUser),
+            isSuperAdmin: isOwnerAdmin,
+          });
         }
       }
       if (!firebaseUser) {
@@ -392,6 +404,7 @@ function AppShell() {
           favoriteIds={favoriteIds}
           readingProgressMap={readingProgressMap}
           onToggleFavorite={(comic) => void handleToggleFavorite(comic)}
+          disableTrafficTracking={isSuperAdmin || isOwnTrafficExcluded()}
         />
       )}
 
@@ -534,7 +547,13 @@ function AppShell() {
           comic={selectedComic}
           readerId={user?.uid ?? null}
           readerName={readerProfile?.displayName ?? user?.displayName ?? null}
-          disableReadTracking={readerReturnView === 'admin'}
+          disableReadTracking={
+            readerReturnView === 'admin' ||
+            readerReturnView === 'studio' ||
+            isSuperAdmin ||
+            isOwnTrafficExcluded() ||
+            Boolean(user && selectedComic.authorId === user.uid)
+          }
           onBack={() => navigate(readerReturnView)}
           onGoHome={() => navigate('home')}
           isFavorite={favoriteIds.has(selectedComic.comicId)}

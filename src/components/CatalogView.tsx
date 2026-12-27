@@ -15,6 +15,7 @@ import {
 } from 'lucide-react';
 import { COMIC_GENRES, type ComicGenre, type ComicWork, type ReadingProgress } from '../types';
 import { fetchPublishedComics } from '../services/comicService';
+import { recordCatalogVisit } from '../services/trafficService';
 import {
   computeDiscoveryScore,
   formatCompactCount,
@@ -34,6 +35,7 @@ interface CatalogViewProps {
   favoriteIds: Set<string>;
   readingProgressMap?: Record<string, ReadingProgress>;
   onToggleFavorite: (comic: ComicWork) => void;
+  disableTrafficTracking?: boolean;
 }
 
 type GenreFilter = 'Todos' | ComicGenre;
@@ -48,6 +50,7 @@ export function CatalogView({
   favoriteIds,
   readingProgressMap = {},
   onToggleFavorite,
+  disableTrafficTracking = false,
 }: CatalogViewProps) {
   const [comics, setComics] = useState<ComicWork[]>([]);
   const [loading, setLoading] = useState(true);
@@ -72,7 +75,10 @@ export function CatalogView({
 
   useEffect(() => {
     void loadCatalog();
-  }, []);
+    if (!disableTrafficTracking) {
+      void recordCatalogVisit();
+    }
+  }, [disableTrafficTracking]);
 
   const popularTags = useMemo(() => {
     const freq = new Map<string, number>();

@@ -301,6 +301,11 @@ export interface DailyTrafficStat {
   signedInVisits: number;
   mobileVisits: number;
   desktopVisits: number;
+  internalVisits?: number;
+  botVisits?: number;
+  catalogVisits?: number;
+  workOpens?: number;
+  chapterReads?: number;
   updatedAt?: unknown;
 }
 
