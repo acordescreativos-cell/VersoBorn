@@ -397,52 +397,6 @@ export function CatalogView({
           </div>
         )}
 
-        {!loading && !errorMsg && continueReadingItems.length > 0 && !searchQuery && selectedGenre === 'Todos' && !selectedTag && (
-          <section className="mb-6 flex flex-col gap-2.5" aria-label="Continuar leyendo">
-            <div className="flex items-center justify-between gap-2">
-              <h2 className="font-display text-sm sm:text-base font-bold text-[#F9F4E8] inline-flex items-center gap-1.5">
-                <BookOpen className="w-4 h-4 text-[#F4C96B]" />
-                <span>Continuar leyendo</span>
-              </h2>
-              <span className="text-[11px] text-[#9E9BA3]">Guardado automáticamente</span>
-            </div>
-            <div className="flex gap-2.5 sm:gap-3.5 overflow-x-auto no-scrollbar pb-1">
-              {continueReadingItems.map(({ comic, progress }) => (
-                <button
-                  key={comic.comicId}
-                  type="button"
-                  onClick={() => onSelectComic(comic)}
-                  className="group w-[104px] sm:w-[120px] md:w-[132px] shrink-0 flex flex-col gap-1.5 text-left cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#F4C96B] rounded-lg"
-                >
-                  <div className="relative aspect-[2/3] w-full rounded-lg overflow-hidden bg-[#141419] ring-1 ring-[#F4C96B]/28">
-                    <CoverArtwork
-                      src={comic.coverUrl}
-                      alt={`Continuar ${comic.title}`}
-                      title={comic.title}
-                      author={comic.authorName}
-                      genre={comic.genre}
-                      className="transition-transform duration-300 group-hover:scale-[1.03]"
-                    />
-                    <div className="absolute inset-x-0 bottom-0 h-1 bg-black/70">
-                      <div
-                        className="h-full bg-gradient-to-r from-[#DC323C] to-[#F4C96B]"
-                        style={{ width: `${Math.max(4, Math.min(100, progress.progressPercent))}%` }}
-                      />
-                    </div>
-                  </div>
-                  <p className="font-display text-[11px] sm:text-xs font-bold text-[#F7F5F2] truncate leading-tight">
-                    {comic.title}
-                  </p>
-                  <p className="text-[10px] text-[#F4C96B] tabular-nums truncate">
-                    {progress.episodeNumber > 0 ? `Cap. ${progress.episodeNumber} · ` : ''}
-                    {progress.progressPercent}%
-                  </p>
-                </button>
-              ))}
-            </div>
-          </section>
-        )}
-
         {!loading && !errorMsg && featuredComics.length > 0 && (
           <section
             className="mb-6 flex flex-col gap-2.5 rounded-2xl bg-[#111526]/75 border border-[#F4C96B]/25 p-3.5 sm:p-4"
@@ -547,6 +501,52 @@ export function CatalogView({
                   </div>
                 );
               })}
+            </div>
+          </section>
+        )}
+
+        {!loading && !errorMsg && continueReadingItems.length > 0 && !searchQuery && selectedGenre === 'Todos' && !selectedTag && (
+          <section className="mb-6 flex flex-col gap-2.5" aria-label="Continuar leyendo">
+            <div className="flex items-center justify-between gap-2">
+              <h2 className="font-display text-sm sm:text-base font-bold text-[#F9F4E8] inline-flex items-center gap-1.5">
+                <BookOpen className="w-4 h-4 text-[#F4C96B]" />
+                <span>Continuar leyendo</span>
+              </h2>
+              <span className="text-[11px] text-[#9E9BA3]">Guardado automáticamente</span>
+            </div>
+            <div className="flex gap-2.5 sm:gap-3.5 overflow-x-auto no-scrollbar pb-1">
+              {continueReadingItems.map(({ comic, progress }) => (
+                <button
+                  key={comic.comicId}
+                  type="button"
+                  onClick={() => onSelectComic(comic)}
+                  className="group w-[104px] sm:w-[120px] md:w-[132px] shrink-0 flex flex-col gap-1.5 text-left cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#F4C96B] rounded-lg"
+                >
+                  <div className="relative aspect-[2/3] w-full rounded-lg overflow-hidden bg-[#141419] ring-1 ring-[#F4C96B]/28">
+                    <CoverArtwork
+                      src={comic.coverUrl}
+                      alt={`Continuar ${comic.title}`}
+                      title={comic.title}
+                      author={comic.authorName}
+                      genre={comic.genre}
+                      className="transition-transform duration-300 group-hover:scale-[1.03]"
+                    />
+                    <div className="absolute inset-x-0 bottom-0 h-1 bg-black/70">
+                      <div
+                        className="h-full bg-gradient-to-r from-[#DC323C] to-[#F4C96B]"
+                        style={{ width: `${Math.max(4, Math.min(100, progress.progressPercent))}%` }}
+                      />
+                    </div>
+                  </div>
+                  <p className="font-display text-[11px] sm:text-xs font-bold text-[#F7F5F2] truncate leading-tight">
+                    {comic.title}
+                  </p>
+                  <p className="text-[10px] text-[#F4C96B] tabular-nums truncate">
+                    {progress.episodeNumber > 0 ? `Cap. ${progress.episodeNumber} · ` : ''}
+                    {progress.progressPercent}%
+                  </p>
+                </button>
+              ))}
             </div>
           </section>
         )}
