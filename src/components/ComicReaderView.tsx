@@ -19,12 +19,15 @@ import {
   fetchAuthorProfile,
   fetchComicEpisodes,
   fetchEpisodePanels,
+  fetchReadingProgress,
   recordChapterRead,
   recordEngagedReadProgress,
+  saveReadingProgress,
+  type SaveReadingProgressInput,
 } from '../services/comicService';
 import { formatCompactCount } from '../utils/discoveryAlgorithm';
 import { paginateStoryText } from '../utils/textPagination';
-import type { AuthorProfile, ComicEpisode, ComicPanel, ComicWork } from '../types';
+import type { AuthorProfile, ComicEpisode, ComicPanel, ComicWork, ReadingProgress } from '../types';
 import { AuthorProfileSheet } from './AuthorProfileSheet';
 import { CoverArtwork } from './CoverArtwork';
 import { RichTextRenderer } from './RichTextRenderer';
@@ -44,6 +47,7 @@ interface ComicReaderViewProps {
   isFollowingAuthor: boolean;
   onToggleFollowAuthor: (author: AuthorProfile) => void;
   onSelectComic?: (comic: ComicWork) => void;
+  onProgressSaved?: (progress: ReadingProgress) => void;
 }
 
 type ReaderPage =
@@ -114,7 +118,7 @@ interface ActiveCurl {
   grabY: number;
 }
 
-const SWIPE_HINT_STORAGE_KEY = 'vb_reader_swipe_hint_seen_v1';
+const SWIPE_HINT_STORAGE_KEY = 'vb_reader_swipe_hint_seen_v2';
 
 function easeOutCubic(t: number): number {
   return 1 - Math.pow(1 - t, 3);
@@ -136,6 +140,7 @@ export function ComicReaderView({
   isFollowingAuthor,
   onToggleFollowAuthor,
   onSelectComic,
+  onProgressSaved,
 }: ComicReaderViewProps) {
   const [episodes, setEpisodes] = useState<ComicEpisode[]>([]);
   const [authorProfile, setAuthorProfile] = useState<AuthorProfile | null>(null);
@@ -158,14 +163,18 @@ export function ComicReaderView({
   const [showShareSheet, setShowShareSheet] = useState(false);
   const [showSupportModal, setShowSupportModal] = useState(false);
 
-  // TikTok-style right-to-left finger swipe hint
+  // Right-to-left finger swipe hint (persisted per device in localStorage)
   const [showSwipeHint, setShowSwipeHint] = useState<boolean>(() => {
     try {
-      return sessionStorage.getItem(SWIPE_HINT_STORAGE_KEY) !== '1';
+      return localStorage.getItem(SWIPE_HINT_STORAGE_KEY) !== '1';
     } catch {
       return true;
     }
   });
+
+  // Netflix/HBO-style automatic reading checkpoint restore
+  const [pendingResume, setPendingResume] = useState<ReadingProgress | null>(null);
+  const [resumeBanner, setResumeBanner] = useState<{ label: string; percent: number } | null>(null);
 
   const stageRef = useRef<HTMLDivElement | null>(null);
   const activeCurlRef = useRef<ActiveCurl | null>(null);
@@ -173,6 +182,13 @@ export function ComicReaderView({
   const fetchingEpisodeIdsRef = useRef<Set<string>>(new Set());
   const countedEpisodeIdsRef = useRef<Set<string>>(new Set());
   const pendingEngagedSecRef = useRef(0);
+  const restoreResolvedRef = useRef(false);
+  const lastSavedPageKeyRef = useRef<string | null>(null);
+  const saveTimerRef = useRef<number | null>(null);
+  const latestSavePayloadRef = useRef<SaveReadingProgressInput | null>(null);
+  const resumeBannerTimerRef = useRef<number | null>(null);
+  const onProgressSavedRef = useRef(onProgressSaved);
+  onProgressSavedRef.current = onProgressSaved;
 
   const dragRef = useRef<{
     pointerId: number;
@@ -226,17 +242,27 @@ export function ComicReaderView({
   const dismissSwipeHint = useCallback(() => {
     setShowSwipeHint(false);
     try {
-      sessionStorage.setItem(SWIPE_HINT_STORAGE_KEY, '1');
+      localStorage.setItem(SWIPE_HINT_STORAGE_KEY, '1');
     } catch {
       // Ignore storage errors
     }
   }, []);
 
+  const dismissResumeBanner = useCallback(() => {
+    if (resumeBannerTimerRef.current !== null) {
+      window.clearTimeout(resumeBannerTimerRef.current);
+      resumeBannerTimerRef.current = null;
+    }
+    setResumeBanner(null);
+  }, []);
+
   useEffect(() => {
-    if (!showSwipeHint) return;
-    const t = window.setTimeout(() => dismissSwipeHint(), 6000);
-    return () => window.clearTimeout(t);
-  }, [showSwipeHint, dismissSwipeHint]);
+    return () => {
+      if (resumeBannerTimerRef.current !== null) {
+        window.clearTimeout(resumeBannerTimerRef.current);
+      }
+    };
+  }, []);
 
   // Reset book state whenever the selected work changes
   useEffect(() => {
@@ -251,36 +277,74 @@ export function ComicReaderView({
     setPanelsByEpisode({});
     setMatureAccepted(!comic.isMature);
     setLocalReadsDelta(0);
+    setPendingResume(null);
+    dismissResumeBanner();
     fetchingEpisodeIdsRef.current.clear();
     countedEpisodeIdsRef.current.clear();
     pendingEngagedSecRef.current = 0;
+    restoreResolvedRef.current = false;
+    lastSavedPageKeyRef.current = null;
+    latestSavePayloadRef.current = null;
+    if (saveTimerRef.current !== null) {
+      window.clearTimeout(saveTimerRef.current);
+      saveTimerRef.current = null;
+    }
 
     const loadBook = async () => {
       setLoadingInitial(true);
       try {
-        const [eps, author] = await Promise.all([
+        const canSyncProgress =
+          Boolean(readerId) && !disableReadTracking && comic.status === 'published';
+
+        const [eps, author, savedProgress] = await Promise.all([
           fetchComicEpisodes(comic.comicId),
           fetchAuthorProfile(comic.authorId),
+          canSyncProgress && readerId
+            ? fetchReadingProgress(readerId, comic.comicId)
+            : Promise.resolve(null),
         ]);
         if (!active) return;
         setEpisodes(eps);
         setAuthorProfile(author);
 
-        const firstEp = eps[0];
-        if (firstEp && (firstEp.panelCount ?? 0) > 0) {
-          fetchingEpisodeIdsRef.current.add(firstEp.episodeId);
-          const fetchedPanels = await fetchEpisodePanels(comic.comicId, firstEp.episodeId).catch(
-            () => [],
-          );
+        // Decide whether we should auto-resume where the signed-in reader left off
+        const shouldResume = Boolean(
+          savedProgress &&
+            eps.length > 0 &&
+            savedProgress.pageIndex > 0 &&
+            (!savedProgress.completed ||
+              (savedProgress.episodeId &&
+                eps[eps.length - 1]?.episodeId !== savedProgress.episodeId)),
+        );
+
+        const targetPreloadEp = shouldResume
+          ? eps.find((e) => e.episodeId === savedProgress?.episodeId) ?? eps[0]
+          : eps[0];
+
+        if (targetPreloadEp && (targetPreloadEp.panelCount ?? 0) > 0) {
+          fetchingEpisodeIdsRef.current.add(targetPreloadEp.episodeId);
+          const fetchedPanels = await fetchEpisodePanels(
+            comic.comicId,
+            targetPreloadEp.episodeId,
+          ).catch(() => []);
           if (active) {
             setPanelsByEpisode((prev) => ({
               ...prev,
-              [firstEp.episodeId]: fetchedPanels,
+              [targetPreloadEp.episodeId]: fetchedPanels,
             }));
+          }
+        }
+
+        if (active) {
+          if (shouldResume && savedProgress) {
+            setPendingResume(savedProgress);
+          } else {
+            restoreResolvedRef.current = true;
           }
         }
       } catch {
         // Keep cover readable even if network hiccups
+        if (active) restoreResolvedRef.current = true;
       } finally {
         if (active) setLoadingInitial(false);
       }
@@ -290,7 +354,17 @@ export function ComicReaderView({
     return () => {
       active = false;
     };
-  }, [comic.comicId, comic.authorId, cancelAnimation, setCurlSync]);
+  }, [
+    comic.comicId,
+    comic.authorId,
+    comic.isMature,
+    comic.status,
+    disableReadTracking,
+    readerId,
+    cancelAnimation,
+    setCurlSync,
+    dismissResumeBanner,
+  ]);
 
   const ensureEpisodePanels = useCallback(
     async (episode: ComicEpisode) => {
@@ -482,6 +556,185 @@ export function ComicReaderView({
       flush(10);
     };
   }, [comic.comicId, comic.status, disableReadTracking, isReadingContent, readerId]);
+
+  // === Restore Saved Reading Position (Netflix/HBO-style automatic resume) ===
+  useEffect(() => {
+    if (loadingInitial || !pendingResume || pages.length <= 1) return;
+    if (comic.isMature && !matureAccepted) return;
+
+    const exactIdx = pages.findIndex((p) => p.key === pendingResume.pageKey);
+    if (exactIdx >= 0) {
+      setCurrentIndex(exactIdx);
+      lastSavedPageKeyRef.current = pages[exactIdx].key;
+      setPendingResume(null);
+      restoreResolvedRef.current = true;
+      if (exactIdx > 0) {
+        const pct = Math.max(
+          1,
+          Math.min(99, Math.round((exactIdx / Math.max(1, pages.length - 1)) * 100)),
+        );
+        const label =
+          pendingResume.episodeNumber > 0
+            ? `Cap. ${pendingResume.episodeNumber}`
+            : `Pág. ${exactIdx + 1}`;
+        setResumeBanner({ label, percent: pct });
+        if (resumeBannerTimerRef.current !== null) {
+          window.clearTimeout(resumeBannerTimerRef.current);
+        }
+        resumeBannerTimerRef.current = window.setTimeout(() => {
+          setResumeBanner(null);
+          resumeBannerTimerRef.current = null;
+        }, 4800);
+      }
+      return;
+    }
+
+    // Wait while the target episode's panels finish fetching
+    if (pendingResume.episodeId) {
+      const targetEp = episodes.find((e) => e.episodeId === pendingResume.episodeId);
+      const isLoadingTarget = pages.some(
+        (p) => p.kind === 'loading-episode' && p.episodeId === pendingResume.episodeId,
+      );
+      if (isLoadingTarget && targetEp) {
+        void ensureEpisodePanels(targetEp);
+        return;
+      }
+
+      const epStartIdx = pages.findIndex((p) => p.episodeId === pendingResume.episodeId);
+      if (epStartIdx > 0) {
+        setCurrentIndex(epStartIdx);
+        lastSavedPageKeyRef.current = pages[epStartIdx].key;
+        setPendingResume(null);
+        restoreResolvedRef.current = true;
+        setResumeBanner({
+          label: `Cap. ${pendingResume.episodeNumber || 1}`,
+          percent: Math.max(
+            1,
+            Math.min(99, Math.round((epStartIdx / Math.max(1, pages.length - 1)) * 100)),
+          ),
+        });
+        resumeBannerTimerRef.current = window.setTimeout(() => {
+          setResumeBanner(null);
+          resumeBannerTimerRef.current = null;
+        }, 4800);
+        return;
+      }
+    }
+
+    const fallbackIdx = clamp(pendingResume.pageIndex, 0, pages.length - 1);
+    if (fallbackIdx > 0) {
+      setCurrentIndex(fallbackIdx);
+      lastSavedPageKeyRef.current = pages[fallbackIdx].key;
+    }
+    setPendingResume(null);
+    restoreResolvedRef.current = true;
+  }, [
+    loadingInitial,
+    pendingResume,
+    pages,
+    episodes,
+    comic.isMature,
+    matureAccepted,
+    ensureEpisodePanels,
+  ]);
+
+  // === Auto-Save Reading Progress (debounced + flush on hide/unmount, signed-in only) ===
+  const flushPendingProgressSave = useCallback(() => {
+    if (saveTimerRef.current !== null) {
+      window.clearTimeout(saveTimerRef.current);
+      saveTimerRef.current = null;
+    }
+    const payload = latestSavePayloadRef.current;
+    if (!payload) return;
+    latestSavePayloadRef.current = null;
+    lastSavedPageKeyRef.current = payload.pageKey;
+    void saveReadingProgress(payload).then((saved) => {
+      if (saved) onProgressSavedRef.current?.(saved);
+    });
+  }, []);
+
+  useEffect(() => {
+    if (
+      disableReadTracking ||
+      !readerId ||
+      comic.status !== 'published' ||
+      loadingInitial ||
+      !restoreResolvedRef.current ||
+      !currentPage ||
+      currentPage.kind === 'loading-episode' ||
+      pages.length <= 1
+    ) {
+      return;
+    }
+
+    // Avoid saving cover page right on mount before the reader has moved anywhere
+    if (safeIndex === 0 && lastSavedPageKeyRef.current === null) {
+      return;
+    }
+    if (currentPage.key === lastSavedPageKeyRef.current) {
+      return;
+    }
+
+    const isEndPage = currentPage.kind === 'end' && episodes.length > 0;
+    const lastEp = episodes.length > 0 ? episodes[episodes.length - 1] : null;
+    const epId =
+      currentPage.episodeId ?? (isEndPage ? lastEp?.episodeId ?? '' : '');
+    const epObj = epId ? episodes.find((e) => e.episodeId === epId) : null;
+    const epNumber =
+      currentPage.kind === 'panel' ||
+      currentPage.kind === 'text' ||
+      currentPage.kind === 'note'
+        ? currentPage.episodeNumber
+        : epObj?.number ?? 0;
+    const epTitle =
+      currentPage.kind === 'panel' ||
+      currentPage.kind === 'text' ||
+      currentPage.kind === 'note'
+        ? currentPage.episodeTitle
+        : epObj?.title ?? '';
+
+    latestSavePayloadRef.current = {
+      readerId,
+      comic,
+      episodeId: epId,
+      episodeNumber: epNumber,
+      episodeTitle: epTitle,
+      pageKey: currentPage.key,
+      pageIndex: safeIndex,
+      totalPages: pages.length,
+      completed: isEndPage,
+    };
+
+    if (saveTimerRef.current !== null) {
+      window.clearTimeout(saveTimerRef.current);
+    }
+    saveTimerRef.current = window.setTimeout(() => {
+      flushPendingProgressSave();
+    }, 1200);
+  }, [
+    comic,
+    currentPage,
+    disableReadTracking,
+    episodes,
+    flushPendingProgressSave,
+    loadingInitial,
+    pages.length,
+    readerId,
+    safeIndex,
+  ]);
+
+  useEffect(() => {
+    const onVisChange = () => {
+      if (document.visibilityState === 'hidden') {
+        flushPendingProgressSave();
+      }
+    };
+    window.addEventListener('visibilitychange', onVisChange);
+    return () => {
+      window.removeEventListener('visibilitychange', onVisChange);
+      flushPendingProgressSave();
+    };
+  }, [flushPendingProgressSave]);
 
   /**
    * Gently settles the active paper sheet from its current curl fraction to `endCurl`
@@ -829,7 +1082,7 @@ export function ComicReaderView({
                   type="button"
                   onClick={() => {
                     setMatureAccepted(true);
-                    if (pages.length > 1) {
+                    if (!showSwipeHint && !pendingResume && pages.length > 1) {
                       window.setTimeout(() => setCurrentIndex(1), 80);
                     }
                   }}
@@ -1211,8 +1464,44 @@ export function ComicReaderView({
         )}
       </div>
 
-      {/* === TikTok-style Right-to-Left Finger Swipe Hint === */}
-      {showSwipeHint && !loadingInitial && <SwipeHintOverlay onDismiss={dismissSwipeHint} />}
+      {/* === Right-to-Left Finger Swipe Hint (always shown once on cover/info after load) === */}
+      {showSwipeHint && !loadingInitial && matureAccepted && (
+        <SwipeHintOverlay onDismiss={dismissSwipeHint} />
+      )}
+
+      {/* === Automatic Resume Pill Banner (Netflix/HBO-style) === */}
+      {resumeBanner && !showSwipeHint && (
+        <div
+          data-reader-control="true"
+          className="fixed bottom-20 left-1/2 -translate-x-1/2 z-40 max-w-[92vw] px-4 py-2.5 rounded-2xl bg-[#111526]/95 border border-[#F4C96B]/40 shadow-2xl backdrop-blur-md flex items-center gap-3 animate-fade-in"
+          role="status"
+          aria-live="polite"
+        >
+          <span className="text-xs text-[#F9F4E8] truncate">
+            Retomando en <strong className="text-[#F4C96B]">{resumeBanner.label}</strong> ({resumeBanner.percent}%)
+          </span>
+          <button
+            type="button"
+            onClick={() => {
+              dismissResumeBanner();
+              cancelAnimation();
+              setCurlSync(null);
+              setCurrentIndex(0);
+            }}
+            className="text-[11px] font-bold text-[#F4C96B] hover:text-[#FFE5A6] whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            Ir al inicio
+          </button>
+          <button
+            type="button"
+            onClick={dismissResumeBanner}
+            aria-label="Cerrar aviso"
+            className="text-[#9EA7C4] hover:text-white shrink-0 cursor-pointer"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      )}
 
       {/* === Single-Tap Floating HUD Controls (strictly contained, zero horizontal overflow) === */}
       <div

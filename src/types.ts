@@ -225,6 +225,24 @@ export interface ReaderComicStat {
   updatedAt?: unknown;
 }
 
+export interface ReadingProgress {
+  comicId: string;
+  readerId: string;
+  title: string;
+  authorName: string;
+  genre: ComicGenre;
+  coverUrl: string;
+  episodeId: string;
+  episodeNumber: number;
+  episodeTitle: string;
+  pageKey: string;
+  pageIndex: number;
+  totalPages: number;
+  progressPercent: number;
+  completed: boolean;
+  updatedAt?: unknown;
+}
+
 export interface ComicPanel {
   panelId: string;
   episodeId: string;
@@ -252,6 +270,7 @@ export interface ShowcaseSlide {
   author: string;
   genre: string;
   tagline: string;
+  highlight?: string;
   coverUrl: string;
   accentColor: string;
   indexLabel: string;

@@ -4,6 +4,7 @@ import { doc, getDoc } from 'firebase/firestore';
 import { auth, db } from './firebase';
 import {
   addFavoriteComic,
+  fetchAllReadingProgress,
   fetchAuthorNotifications,
   fetchAuthorProfile,
   fetchFavoriteComics,
@@ -13,7 +14,7 @@ import {
   removeFavoriteComic,
   unfollowAuthor,
 } from './services/comicService';
-import type { AppView, AuthorProfile, ComicWork, ReaderProfile } from './types';
+import type { AppView, AuthorProfile, ComicWork, ReaderProfile, ReadingProgress } from './types';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { HomeShowcaseSlide } from './components/HomeShowcaseSlide';
 import { CatalogView } from './components/CatalogView';
@@ -34,6 +35,7 @@ function AppShell() {
   const [readerProfile, setReaderProfile] = useState<ReaderProfile | null>(null);
   const [favoriteIds, setFavoriteIds] = useState<Set<string>>(new Set());
   const [followedAuthorIds, setFollowedAuthorIds] = useState<Set<string>>(new Set());
+  const [readingProgressMap, setReadingProgressMap] = useState<Record<string, ReadingProgress>>({});
   const [unreadNotificationsCount, setUnreadNotificationsCount] = useState(0);
   const [selectedComic, setSelectedComic] = useState<ComicWork | null>(null);
   const [readerReturnView, setReaderReturnView] = useState<AppView>('catalog');
@@ -157,16 +159,23 @@ function AppShell() {
         setReaderProfile(null);
         setFavoriteIds(new Set());
         setFollowedAuthorIds(new Set());
+        setReadingProgressMap({});
         setUnreadNotificationsCount(0);
         return;
       }
       setCheckingAuthorProfile(true);
       void (async () => {
         try {
-          const [author, reader] = await Promise.all([
+          const [author, reader, progressList] = await Promise.all([
             fetchAuthorProfile(firebaseUser.uid).catch(() => null),
             fetchReaderProfile(firebaseUser.uid).catch(() => null),
+            fetchAllReadingProgress(firebaseUser.uid).catch(() => []),
           ]);
+          const nextProgressMap: Record<string, ReadingProgress> = {};
+          for (const item of progressList) {
+            nextProgressMap[item.comicId] = item;
+          }
+          setReadingProgressMap(nextProgressMap);
           setAuthorProfile(author);
           setReaderProfile(reader);
           if (reader) {
@@ -351,6 +360,7 @@ function AppShell() {
           hasReaderProfile={Boolean(user && readerProfile)}
           hasUnreadNotifications={unreadNotificationsCount > 0}
           favoriteIds={favoriteIds}
+          readingProgressMap={readingProgressMap}
           onToggleFavorite={(comic) => void handleToggleFavorite(comic)}
         />
       )}
@@ -390,6 +400,7 @@ function AppShell() {
             setAuthorProfile(null);
             setFavoriteIds(new Set());
             setFollowedAuthorIds(new Set());
+            setReadingProgressMap({});
             setUnreadNotificationsCount(0);
             pendingFavoriteRef.current = null;
             pendingFollowRef.current = null;
@@ -408,6 +419,14 @@ function AppShell() {
             setFollowedAuthorIds((prev) => {
               const next = new Set(prev);
               next.delete(authorId);
+              return next;
+            });
+          }}
+          readingProgressMap={readingProgressMap}
+          onProgressRemoved={(comicId) => {
+            setReadingProgressMap((prev) => {
+              const next = { ...prev };
+              delete next[comicId];
               return next;
             });
           }}
@@ -448,6 +467,7 @@ function AppShell() {
             setReaderProfile(null);
             setFavoriteIds(new Set());
             setFollowedAuthorIds(new Set());
+            setReadingProgressMap({});
             setUnreadNotificationsCount(0);
             navigate('home');
           }}
@@ -489,6 +509,12 @@ function AppShell() {
           isFollowingAuthor={followedAuthorIds.has(selectedComic.authorId)}
           onToggleFollowAuthor={(author) => void handleToggleFollowAuthor(author)}
           onSelectComic={(nextComic) => handleOpenReader(nextComic, readerReturnView)}
+          onProgressSaved={(progress) => {
+            setReadingProgressMap((prev) => ({
+              ...prev,
+              [progress.comicId]: progress,
+            }));
+          }}
         />
       )}
       {toastMsg && (

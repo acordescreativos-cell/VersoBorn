@@ -1,21 +1,57 @@
+import { useRef, useState } from 'react';
+
 interface SwipeHintOverlayProps {
   onDismiss: () => void;
 }
 
 /**
- * TikTok-style gesture hint guiding readers to swipe from right to left
- * to flip pages like a physical book.
+ * Right-to-left gesture hint guiding readers to swipe horizontally
+ * like turning pages of a physical book instead of scrolling down.
  */
 export function SwipeHintOverlay({ onDismiss }: SwipeHintOverlayProps) {
+  const [verticalAttemptHint, setVerticalAttemptHint] = useState(false);
+  const startRef = useRef<{ x: number; y: number; pointerId: number } | null>(null);
+
+  const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    startRef.current = { x: e.clientX, y: e.clientY, pointerId: e.pointerId };
+  };
+
+  const handlePointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
+    const start = startRef.current;
+    startRef.current = null;
+    if (!start || start.pointerId !== e.pointerId) return;
+
+    const dx = e.clientX - start.x;
+    const dy = e.clientY - start.y;
+    const dist = Math.hypot(dx, dy);
+
+    // Dismiss on explicit tap or intentional horizontal swipe from right to left
+    if (dist < 14 || (dx < -35 && Math.abs(dx) > Math.abs(dy) * 1.15)) {
+      onDismiss();
+      return;
+    }
+
+    // If user tries to scroll vertically out of habit, keep overlay and nudge them
+    if (Math.abs(dy) >= 24 && Math.abs(dy) >= Math.abs(dx)) {
+      setVerticalAttemptHint(true);
+    }
+  };
+
   return (
     <div
-      onClick={onDismiss}
-      role="status"
-      aria-live="polite"
-      className="fixed inset-0 z-50 flex flex-col items-center justify-center bg-[#090B14]/60 backdrop-blur-[2px] px-6 text-center select-none animate-fade-in cursor-pointer"
+      data-reader-control="true"
+      onPointerDown={handlePointerDown}
+      onPointerUp={handlePointerUp}
+      onPointerCancel={() => {
+        startRef.current = null;
+      }}
+      role="dialog"
+      aria-modal="true"
+      aria-label="Cómo leer las obras"
+      className="fixed inset-0 z-50 flex flex-col items-center justify-center bg-[#090B14]/76 backdrop-blur-[3px] px-6 text-center select-none touch-none overscroll-none animate-fade-in cursor-pointer"
     >
       {/* Glowing right-to-left swipe track with animated pointing hand */}
-      <div className="relative w-52 h-24 mb-5 flex items-center justify-center" aria-hidden="true">
+      <div className="relative w-56 h-24 mb-5 flex items-center justify-center" aria-hidden="true">
         {/* Track trail arc */}
         <svg
           viewBox="0 0 220 48"
@@ -25,12 +61,12 @@ export function SwipeHintOverlay({ onDismiss }: SwipeHintOverlayProps) {
           <defs>
             <linearGradient id="vbSwipeTrail" x1="1" y1="0" x2="0" y2="0">
               <stop offset="0%" stopColor="#F4C96B" stopOpacity="0" />
-              <stop offset="45%" stopColor="#F4C96B" stopOpacity="0.85" />
-              <stop offset="100%" stopColor="#DC323C" stopOpacity="0.95" />
+              <stop offset="45%" stopColor="#F4C96B" stopOpacity="0.9" />
+              <stop offset="100%" stopColor="#DC323C" stopOpacity="0.98" />
             </linearGradient>
           </defs>
           <path
-            d="M 188 26 Q 110 8 32 26"
+            d="M 192 26 Q 110 8 28 26"
             stroke="url(#vbSwipeTrail)"
             strokeWidth="3.5"
             strokeLinecap="round"
@@ -39,7 +75,7 @@ export function SwipeHintOverlay({ onDismiss }: SwipeHintOverlayProps) {
           />
           {/* Left-pointing chevron arrow */}
           <path
-            d="M 42 18 L 28 26 L 42 34"
+            d="M 40 17 L 24 26 L 40 35"
             stroke="#FFE5A6"
             strokeWidth="3.5"
             strokeLinecap="round"
@@ -66,17 +102,30 @@ export function SwipeHintOverlay({ onDismiss }: SwipeHintOverlayProps) {
         </div>
       </div>
 
-      <p className="font-display text-xl sm:text-2xl font-bold text-[#F9F4E8] drop-shadow mb-2">
+      <p className="font-display text-xl sm:text-2xl font-bold text-[#F9F4E8] drop-shadow mb-2 text-balance">
         Desliza de derecha a izquierda
       </p>
       <p className="text-sm text-[#D4DAEE] max-w-xs leading-relaxed">
-        Pasa cada página como en un libro real. Toca una vez la pantalla para ver favoritos,
-        capítulos y opciones.
+        Pasa cada página como en un libro real (no hacia abajo). Toca una vez la pantalla para ver
+        favoritos, capítulos y opciones.
       </p>
 
-      <span className="mt-6 text-xs font-medium tracking-[0.14em] uppercase text-[#F4C96B]">
-        Toca para comenzar
-      </span>
+      {verticalAttemptHint && (
+        <p className="mt-4 px-3.5 py-2 rounded-xl bg-[#DC323C]/22 border border-[#F4C96B]/45 text-xs font-semibold text-[#FFE5A6] max-w-xs leading-snug">
+          Para avanzar, mueve tu dedo de derecha a izquierda ←
+        </p>
+      )}
+
+      <button
+        type="button"
+        onClick={(e) => {
+          e.stopPropagation();
+          onDismiss();
+        }}
+        className="mt-6 min-h-[46px] px-7 rounded-xl vb-cta-primary text-xs font-bold tracking-[0.12em] uppercase text-[#FFF9EE] cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#F4C96B]"
+      >
+        Entendido · Comenzar
+      </button>
     </div>
   );
 }

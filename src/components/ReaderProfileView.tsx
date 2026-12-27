@@ -5,6 +5,7 @@ import {
   Bell,
   Camera,
   CheckCheck,
+  Clock,
   Heart,
   LogIn,
   LogOut,
@@ -15,6 +16,7 @@ import {
 } from 'lucide-react';
 import { auth, googleProvider } from '../firebase';
 import {
+  deleteReadingProgress,
   fetchAuthorNotifications,
   fetchFavoriteComics,
   fetchFollowedAuthors,
@@ -31,11 +33,13 @@ import {
   type FavoriteComic,
   type FollowedAuthor,
   type ReaderProfile,
+  type ReadingProgress,
 } from '../types';
 import { CoverArtwork } from './CoverArtwork';
 import { SocialShareBar } from './SocialShareBar';
+import { TermsAndConditionsModal } from './TermsAndConditionsModal';
 
-type ProfileTab = 'favorites' | 'notifications' | 'following';
+type ProfileTab = 'continue' | 'favorites' | 'notifications' | 'following';
 
 interface ReaderProfileViewProps {
   user: User | null;
@@ -48,6 +52,8 @@ interface ReaderProfileViewProps {
   onSignedOut: () => void;
   onFavoriteRemoved: (comicId: string) => void;
   onAuthorUnfollowed: (authorId: string) => void;
+  readingProgressMap?: Record<string, ReadingProgress>;
+  onProgressRemoved?: (comicId: string) => void;
   onNotificationsSeen: () => void;
   onOpenComicById: (comicId: string) => void;
 }
@@ -85,6 +91,8 @@ export function ReaderProfileView({
   onSignedOut,
   onFavoriteRemoved,
   onAuthorUnfollowed,
+  readingProgressMap = {},
+  onProgressRemoved,
   onNotificationsSeen,
   onOpenComicById,
 }: ReaderProfileViewProps) {
@@ -104,6 +112,8 @@ export function ReaderProfileView({
   const [loadingFeed, setLoadingFeed] = useState(false);
   const [markingSeen, setMarkingSeen] = useState(false);
 
+  const [acceptedTerms, setAcceptedTerms] = useState(false);
+  const [termsOpen, setTermsOpen] = useState(false);
   const [authLoading, setAuthLoading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [avatarLoading, setAvatarLoading] = useState(false);
@@ -231,6 +241,11 @@ export function ReaderProfileView({
       return;
     }
 
+    if (!profile && !acceptedTerms) {
+      setErrorMsg('Debes leer y aceptar los Términos y Condiciones para crear tu cuenta.');
+      return;
+    }
+
     setSaving(true);
     try {
       const saved = await saveReaderProfile({
@@ -242,6 +257,13 @@ export function ReaderProfileView({
         avatarUrl,
         isNew: !profile,
       });
+      if (!profile) {
+        try {
+          localStorage.setItem('vb_terms_accepted_v1', new Date().toISOString());
+        } catch {
+          // ignore storage quota/privacy restrictions
+        }
+      }
       onProfileSaved(saved);
       setEditing(false);
       setSuccessMsg('Perfil guardado correctamente.');
@@ -264,6 +286,16 @@ export function ReaderProfileView({
       onFavoriteRemoved(comicId);
     } catch {
       setErrorMsg('No pudimos quitar esta obra de favoritos.');
+    }
+  };
+
+  const handleRemoveProgress = async (comicId: string) => {
+    if (!user) return;
+    try {
+      await deleteReadingProgress(user.uid, comicId);
+      onProgressRemoved?.(comicId);
+    } catch {
+      setErrorMsg('No pudimos borrar el progreso de esta obra.');
     }
   };
 
@@ -313,6 +345,12 @@ export function ReaderProfileView({
     const createdSec = (n.createdAt as { seconds?: number } | undefined)?.seconds ?? 0;
     return createdSec > (lastSeenByAuthor.get(n.authorId) ?? 0);
   }).length;
+
+  const progressList = Object.values(readingProgressMap).sort((a, b) => {
+    const aSec = (a.updatedAt as { seconds?: number } | undefined)?.seconds ?? 0;
+    const bSec = (b.updatedAt as { seconds?: number } | undefined)?.seconds ?? 0;
+    return bSec - aSec;
+  });
 
   const favoritesShareText =
     favorites.length > 0
@@ -378,6 +416,14 @@ export function ReaderProfileView({
             >
               <LogIn className="w-4 h-4 shrink-0" />
               <span>{authLoading ? 'Conectando...' : 'Registrarse con Google'}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setTermsOpen(true)}
+              className="mt-4 text-xs font-medium text-[#F4C96B] underline underline-offset-2 hover:text-[#FFF0C2] transition-colors cursor-pointer"
+            >
+              Ver Términos y Condiciones
             </button>
 
             {errorMsg && (
@@ -560,10 +606,46 @@ export function ReaderProfileView({
                   />
                 </div>
 
+                {!profile && (
+                  <label
+                    htmlFor="reader-accept-terms"
+                    className="flex items-start gap-3 p-3.5 rounded-xl bg-[#090B14] border border-[#F4C96B]/22 cursor-pointer select-none"
+                  >
+                    <input
+                      id="reader-accept-terms"
+                      type="checkbox"
+                      checked={acceptedTerms}
+                      onChange={(e) => {
+                        setAcceptedTerms(e.target.checked);
+                        if (e.target.checked && errorMsg?.includes('Términos y Condiciones')) {
+                          setErrorMsg(null);
+                        }
+                      }}
+                      className="mt-0.5 h-4 w-4 shrink-0 rounded accent-[#DC323C] cursor-pointer"
+                    />
+                    <span className="text-xs leading-relaxed text-[#D4DAEE]">
+                      He leído y acepto los{' '}
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.preventDefault();
+                          e.stopPropagation();
+                          setTermsOpen(true);
+                        }}
+                        className="font-semibold text-[#F4C96B] underline underline-offset-2 hover:text-[#FFF0C2] cursor-pointer"
+                      >
+                        Términos y Condiciones
+                      </button>{' '}
+                      de VersoBorn, incluyendo posibles cambios futuros en porcentajes de
+                      monetización y en la plataforma. *
+                    </span>
+                  </label>
+                )}
+
                 <button
                   type="submit"
-                  disabled={saving}
-                  className="mt-1 w-full min-h-[52px] rounded-xl bg-[#DC323C] hover:bg-[#EE444F] disabled:opacity-60 text-sm font-bold text-white transition-colors cursor-pointer"
+                  disabled={saving || (!profile && !acceptedTerms)}
+                  className="mt-1 w-full min-h-[52px] rounded-xl bg-[#DC323C] hover:bg-[#EE444F] disabled:opacity-50 disabled:cursor-not-allowed text-sm font-bold text-white transition-colors cursor-pointer"
                 >
                   {saving ? 'Guardando...' : 'Guardar perfil'}
                 </button>
@@ -578,6 +660,22 @@ export function ReaderProfileView({
                   aria-label="Secciones del perfil"
                   className="flex items-center gap-1 border-b border-[#F4C96B]/18 overflow-x-auto no-scrollbar"
                 >
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={activeTab === 'continue'}
+                    onClick={() => setActiveTab('continue')}
+                    className={`min-h-[44px] px-3.5 text-xs sm:text-sm font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 border-b-2 transition-colors cursor-pointer ${
+                      activeTab === 'continue'
+                        ? 'border-[#F4C96B] text-[#F9F4E8]'
+                        : 'border-transparent text-[#B0B7CF] hover:text-white'
+                    }`}
+                  >
+                    <Clock className="w-4 h-4 text-[#F4C96B]" />
+                    <span>Continuar</span>
+                    <span className="text-[11px] opacity-75 tabular-nums">{progressList.length}</span>
+                  </button>
+
                   <button
                     type="button"
                     role="tab"
@@ -634,6 +732,92 @@ export function ReaderProfileView({
                     <span className="text-[11px] opacity-75 tabular-nums">{following.length}</span>
                   </button>
                 </div>
+
+                {activeTab === 'continue' && (
+                  <div className="flex flex-col gap-3">
+                    {progressList.length === 0 ? (
+                      <div className="rounded-2xl bg-[#111526] p-6 text-center">
+                        <Clock className="w-6 h-6 text-[#F4C96B] mx-auto mb-2.5" />
+                        <p className="text-sm font-semibold text-[#F9F4E8] mb-1">
+                          Aún no tienes lecturas en progreso
+                        </p>
+                        <p className="text-xs text-[#B0B7CF] mb-4">
+                          Cada página que leas con tu sesión iniciada se guardará automáticamente
+                          para retomarla justo donde te quedaste.
+                        </p>
+                        <button
+                          type="button"
+                          onClick={onBack}
+                          className="min-h-[44px] px-5 rounded-xl bg-[#191F36] hover:bg-[#222A46] text-xs font-semibold text-[#F9F4E8] transition-colors cursor-pointer"
+                        >
+                          Explorar catálogo
+                        </button>
+                      </div>
+                    ) : (
+                      progressList.map((item) => (
+                        <div
+                          key={item.comicId}
+                          className="p-3 rounded-xl bg-[#111526] border border-[#F4C96B]/18 flex items-center gap-3"
+                        >
+                          <button
+                            type="button"
+                            onClick={() => onOpenComicById(item.comicId)}
+                            className="relative w-12 aspect-[9/16] rounded-md overflow-hidden bg-[#090B14] shrink-0 cursor-pointer"
+                          >
+                            <CoverArtwork
+                              src={item.coverUrl}
+                              alt={item.title}
+                              title={item.title}
+                              author={item.authorName}
+                              genre={item.genre}
+                            />
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() => onOpenComicById(item.comicId)}
+                            className="min-w-0 flex-1 text-left flex flex-col gap-1 cursor-pointer"
+                          >
+                            <p className="font-display text-sm font-bold text-[#F9F4E8] truncate">
+                              {item.title}
+                            </p>
+                            <p className="text-[11px] text-[#B0B7CF] truncate">
+                              {item.completed
+                                ? 'Lectura completada'
+                                : item.episodeNumber > 0
+                                  ? `Cap. ${item.episodeNumber}${item.episodeTitle ? ` · ${item.episodeTitle}` : ''}`
+                                  : `Pág. ${item.pageIndex + 1} de ${item.totalPages}`}
+                            </p>
+                            <div className="w-full h-1.5 rounded-full bg-[#191F36] overflow-hidden mt-0.5">
+                              <div
+                                className={`h-full rounded-full ${
+                                  item.completed
+                                    ? 'bg-[#7DF3B4]'
+                                    : 'bg-gradient-to-r from-[#DC323C] to-[#F4C96B]'
+                                }`}
+                                style={{
+                                  width: `${Math.max(4, Math.min(100, item.progressPercent))}%`,
+                                }}
+                              />
+                            </div>
+                            <p className="text-[10px] text-[#9EA7C4] tabular-nums">
+                              {item.progressPercent}% · {formatRelativeTime(item.updatedAt)}
+                            </p>
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() => void handleRemoveProgress(item.comicId)}
+                            aria-label={`Quitar avance de ${item.title}`}
+                            className="min-h-[38px] min-w-[38px] flex items-center justify-center rounded-lg text-[#B0B7CF] hover:text-[#FF7B85] hover:bg-white/5 cursor-pointer shrink-0"
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                        </div>
+                      ))
+                    )}
+                  </div>
+                )}
 
                 {activeTab === 'favorites' && (
                   <>
@@ -871,6 +1055,19 @@ export function ReaderProfileView({
           </>
         )}
       </main>
+
+      <TermsAndConditionsModal
+        open={termsOpen}
+        onClose={() => setTermsOpen(false)}
+        onAccept={
+          !profile
+            ? () => {
+                setAcceptedTerms(true);
+                if (errorMsg?.includes('Términos y Condiciones')) setErrorMsg(null);
+              }
+            : undefined
+        }
+      />
     </div>
   );
 }

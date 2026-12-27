@@ -257,6 +257,32 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["donationId", "authorId", "authorName", "authorHandle", "comicId", "comicTitle", "donorId", "donorName", "amount", "authorShare", "platformShare", "concept", "donationDate", "status", "createdAt", "updatedAt"]
+    },
+    "ReadingProgress": {
+      "title": "ReadingProgress",
+      "description": "Automatic per-user reading checkpoint (Netflix/HBO-style) synced across devices for signed-in readers.",
+      "type": "object",
+      "properties": {
+        "comicId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "readerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "authorName": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "genre": {
+          "type": "string",
+          "enum": ["Fantasía", "Ciencia ficción", "Acción", "Fantasía oscura", "Romance", "Misterio", "Suspense / Thriller", "Aventura", "Drama", "Horror", "Paranormal", "Novela juvenil", "Ficción histórica", "Distopía", "Realismo mágico", "Comedia", "Slice of Life", "Poesía", "Fanfiction", "No ficción", "Otro"]
+        },
+        "coverUrl": { "type": "string", "minLength": 0, "maxLength": 200000 },
+        "episodeId": { "type": "string", "minLength": 0, "maxLength": 128 },
+        "episodeNumber": { "type": "number" },
+        "episodeTitle": { "type": "string", "minLength": 0, "maxLength": 100 },
+        "pageKey": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "pageIndex": { "type": "number" },
+        "totalPages": { "type": "number" },
+        "progressPercent": { "type": "number" },
+        "completed": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["comicId", "readerId", "title", "authorName", "genre", "coverUrl", "episodeId", "episodeNumber", "episodeTitle", "pageKey", "pageIndex", "totalPages", "progressPercent", "completed", "updatedAt"]
     }
   },
   "firestore": {
@@ -267,6 +293,7 @@
     "/readers/{readerId}/favorites/{comicId}": { "schema": { "$ref": "#/entities/FavoriteComic" }, "description": "Saved favorite works belonging to a reader." },
     "/readers/{readerId}/following/{authorId}": { "schema": { "$ref": "#/entities/FollowedAuthor" }, "description": "Authors followed by a reader for in-profile notifications." },
     "/readers/{readerId}/readStats/{comicId}": { "schema": { "$ref": "#/entities/ReaderComicStat" }, "description": "Per-reader reading history for 24h unique and 5min/365d engaged metrics." },
+    "/readers/{readerId}/readingProgress/{comicId}": { "schema": { "$ref": "#/entities/ReadingProgress" }, "description": "Owner-scoped automatic reading position synced across devices for signed-in users." },
     "/authorUpdates/{updateId}": { "schema": { "$ref": "#/entities/AuthorUpdate" }, "description": "Public activity feed of newly published works and chapters." },
     "/moderationNotices/{noticeId}": { "schema": { "$ref": "#/entities/ModerationNotice" }, "description": "Private warning/block notices between superuser and targeted authors." },
     "/donations/{donationId}": { "schema": { "$ref": "#/entities/AuthorDonation" }, "description": "Locked $1.99 support donations for royalty distribution (70% author / 30% VersoBorn)." },

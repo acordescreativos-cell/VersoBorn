@@ -3,7 +3,7 @@ import type { PublishPromoSlide, ShowcaseSlide } from '../types';
 export const SHOWCASE_SLIDES: ShowcaseSlide[] = [
   {
     id: 'propuesta-general',
-    title: 'Propuesta general',
+    title: 'Novela y cómic en un solo lugar',
     author: 'VersoBorn',
     genre: 'Texto & CómicArt',
     tagline: 'Historias de texto y cómic art en un solo lugar.',
@@ -27,6 +27,7 @@ export const SHOWCASE_SLIDES: ShowcaseSlide[] = [
     author: 'Estudio móvil dedicado',
     genre: 'Capítulos y viñetas',
     tagline: 'Publica tus relatos o mangas por capítulos y construye tu audiencia.',
+    highlight: '«Monetiza tus obras» — Recibe el 70% de cada apoyo de tu comunidad.',
     coverUrl: '/src/assets/images/welcome_creators_studio_1798313810582.jpg',
     accentColor: '#F4C96B',
     indexLabel: '03 / 04',

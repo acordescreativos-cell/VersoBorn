@@ -338,6 +338,11 @@ export function HomeShowcaseSlide({
             <p className="text-xl text-[#F4EFE4] leading-relaxed max-w-lg">
               {activeSlide.tagline}
             </p>
+            {activeSlide.highlight && (
+              <p className="text-base font-semibold text-[#F4C96B] leading-snug max-w-lg drop-shadow">
+                {activeSlide.highlight}
+              </p>
+            )}
             <p className="text-sm text-[#B0B7CF]">{activeSlide.author}</p>
             <div className="flex items-center gap-3 pt-2">
               <button
@@ -346,7 +351,7 @@ export function HomeShowcaseSlide({
                 className="min-h-[52px] px-7 rounded-xl vb-cta-primary active:scale-[0.98] text-[#FFF9EE] text-sm font-bold tracking-tight flex items-center justify-center gap-2.5 transition-all cursor-pointer whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#F4C96B]"
               >
                 <BookOpen className="w-4 h-4 shrink-0" />
-                <span>LEER alguna obra</span>
+                <span>Ver Catálogo</span>
               </button>
               <button
                 type="button"
@@ -385,6 +390,11 @@ export function HomeShowcaseSlide({
             <p className="text-sm text-[#F4EFE4]/95 leading-snug">
               {activeSlide.tagline}
             </p>
+            {activeSlide.highlight && (
+              <p className="text-xs sm:text-sm font-semibold text-[#F4C96B] leading-snug">
+                {activeSlide.highlight}
+              </p>
+            )}
           </div>
 
           <div className="grid grid-cols-1 gap-2.5">
@@ -394,7 +404,7 @@ export function HomeShowcaseSlide({
               className="w-full min-h-[52px] px-5 rounded-xl vb-cta-primary active:scale-[0.98] text-[#FFF9EE] text-sm font-bold tracking-tight flex items-center justify-center gap-2.5 transition-all cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#F4C96B]"
             >
               <BookOpen className="w-4 h-4 shrink-0" />
-              <span>LEER alguna obra</span>
+              <span>Ver Catálogo</span>
             </button>
             <button
               type="button"

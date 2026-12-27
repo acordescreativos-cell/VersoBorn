@@ -9,6 +9,7 @@ import {
   validateOptionalHttpsUrl,
 } from '../services/comicService';
 import { LIMITS, type AuthorProfile } from '../types';
+import { TermsAndConditionsModal } from './TermsAndConditionsModal';
 import { VersoBornLogoMark } from './VersoBornLogo';
 
 interface AuthorRegisterViewProps {
@@ -43,6 +44,8 @@ export function AuthorRegisterView({
   const [bio, setBio] = useState(existingProfile?.bio ?? '');
   const [country, setCountry] = useState(existingProfile?.country ?? '');
   const [socialUrl, setSocialUrl] = useState(existingProfile?.socialUrl ?? '');
+  const [acceptedTerms, setAcceptedTerms] = useState(false);
+  const [termsOpen, setTermsOpen] = useState(false);
   const [authLoading, setAuthLoading] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -101,6 +104,11 @@ export function AuthorRegisterView({
       return;
     }
 
+    if (!existingProfile && !acceptedTerms) {
+      setErrorMsg('Debes leer y aceptar los Términos y Condiciones para crear tu cuenta de autor.');
+      return;
+    }
+
     setSubmitting(true);
     try {
       const saved = await saveAuthorProfile({
@@ -114,6 +122,13 @@ export function AuthorRegisterView({
         photoUrl: user.photoURL && user.photoURL.startsWith('https://') ? user.photoURL : '',
         isNew: !existingProfile,
       });
+      if (!existingProfile) {
+        try {
+          localStorage.setItem('vb_terms_accepted_v1', new Date().toISOString());
+        } catch {
+          // ignore storage quota/privacy restrictions
+        }
+      }
       onSuccess(saved);
     } catch (err) {
       setErrorMsg(
@@ -170,6 +185,13 @@ export function AuthorRegisterView({
             <p className="mt-4 text-xs text-[#8C94B0] max-w-xs leading-relaxed">
               Tus obras y datos previos permanecen intactos al iniciar sesión con la misma cuenta.
             </p>
+            <button
+              type="button"
+              onClick={() => setTermsOpen(true)}
+              className="mt-3 text-xs font-medium text-[#F4C96B] underline underline-offset-2 hover:text-[#FFF0C2] transition-colors cursor-pointer"
+            >
+              Ver Términos y Condiciones
+            </button>
 
             {errorMsg && (
               <p role="alert" className="mt-5 text-sm text-[#FF7B85] max-w-xs">
@@ -293,6 +315,42 @@ export function AuthorRegisterView({
               />
             </div>
 
+            {!existingProfile && (
+              <label
+                htmlFor="author-accept-terms"
+                className="flex items-start gap-3 p-3.5 rounded-xl bg-[#111526] border border-[#F4C96B]/22 cursor-pointer select-none"
+              >
+                <input
+                  id="author-accept-terms"
+                  type="checkbox"
+                  checked={acceptedTerms}
+                  onChange={(e) => {
+                    setAcceptedTerms(e.target.checked);
+                    if (e.target.checked && errorMsg?.includes('Términos y Condiciones')) {
+                      setErrorMsg(null);
+                    }
+                  }}
+                  className="mt-0.5 h-4 w-4 shrink-0 rounded accent-[#DC323C] cursor-pointer"
+                />
+                <span className="text-xs leading-relaxed text-[#D4DAEE]">
+                  He leído y acepto los{' '}
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      setTermsOpen(true);
+                    }}
+                    className="font-semibold text-[#F4C96B] underline underline-offset-2 hover:text-[#FFF0C2] cursor-pointer"
+                  >
+                    Términos y Condiciones
+                  </button>{' '}
+                  de VersoBorn, incluyendo posibles cambios futuros en porcentajes de monetización y
+                  en la plataforma. *
+                </span>
+              </label>
+            )}
+
             {errorMsg && (
               <p role="alert" className="text-sm text-[#FF7B85]">
                 {errorMsg}
@@ -301,8 +359,8 @@ export function AuthorRegisterView({
 
             <button
               type="submit"
-              disabled={submitting}
-              className="mt-2 w-full min-h-[54px] px-6 rounded-xl bg-[#DC323C] hover:bg-[#EE444F] active:scale-[0.98] disabled:opacity-60 text-white text-sm font-bold tracking-tight transition-all cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
+              disabled={submitting || (!existingProfile && !acceptedTerms)}
+              className="mt-2 w-full min-h-[54px] px-6 rounded-xl bg-[#DC323C] hover:bg-[#EE444F] active:scale-[0.98] disabled:opacity-50 disabled:cursor-not-allowed text-white text-sm font-bold tracking-tight transition-all cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
             >
               {submitting
                 ? 'Guardando perfil...'
@@ -313,6 +371,15 @@ export function AuthorRegisterView({
           </form>
         )}
       </main>
+
+      <TermsAndConditionsModal
+        open={termsOpen}
+        onClose={() => setTermsOpen(false)}
+        onAccept={!existingProfile ? () => {
+          setAcceptedTerms(true);
+          if (errorMsg?.includes('Términos y Condiciones')) setErrorMsg(null);
+        } : undefined}
+      />
     </div>
   );
 }

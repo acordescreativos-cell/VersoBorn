@@ -13,7 +13,7 @@ import {
   User,
   X,
 } from 'lucide-react';
-import { COMIC_GENRES, type ComicGenre, type ComicWork } from '../types';
+import { COMIC_GENRES, type ComicGenre, type ComicWork, type ReadingProgress } from '../types';
 import { fetchPublishedComics } from '../services/comicService';
 import {
   computeDiscoveryScore,
@@ -30,6 +30,7 @@ interface CatalogViewProps {
   hasReaderProfile: boolean;
   hasUnreadNotifications?: boolean;
   favoriteIds: Set<string>;
+  readingProgressMap?: Record<string, ReadingProgress>;
   onToggleFavorite: (comic: ComicWork) => void;
 }
 
@@ -43,6 +44,7 @@ export function CatalogView({
   hasReaderProfile,
   hasUnreadNotifications = false,
   favoriteIds,
+  readingProgressMap = {},
   onToggleFavorite,
 }: CatalogViewProps) {
   const [comics, setComics] = useState<ComicWork[]>([]);
@@ -128,6 +130,22 @@ export function CatalogView({
     const present = new Set<ComicGenre>(comics.map((c) => c.genre));
     return ['Todos', ...COMIC_GENRES.filter((g) => present.has(g))];
   }, [comics]);
+
+  const continueReadingItems = useMemo(() => {
+    const byId = new Map(comics.map((c) => [c.comicId, c]));
+    return Object.values(readingProgressMap)
+      .filter((p) => !p.completed && p.progressPercent > 0 && byId.has(p.comicId))
+      .sort((a, b) => {
+        const aSec = (a.updatedAt as { seconds?: number } | undefined)?.seconds ?? 0;
+        const bSec = (b.updatedAt as { seconds?: number } | undefined)?.seconds ?? 0;
+        return bSec - aSec;
+      })
+      .map((progress) => ({
+        progress,
+        comic: byId.get(progress.comicId)!,
+      }))
+      .slice(0, 10);
+  }, [comics, readingProgressMap]);
 
   return (
     <div className="min-h-[100dvh] bg-[#0A0A0D] text-[#F7F5F2] flex flex-col">
@@ -361,10 +379,57 @@ export function CatalogView({
           </div>
         )}
 
+        {!loading && !errorMsg && continueReadingItems.length > 0 && !searchQuery && selectedGenre === 'Todos' && !selectedTag && (
+          <section className="mb-7 flex flex-col gap-3" aria-label="Continuar leyendo">
+            <div className="flex items-center justify-between">
+              <h2 className="font-display text-sm sm:text-base font-bold text-[#F9F4E8] inline-flex items-center gap-2">
+                <BookOpen className="w-4 h-4 text-[#F4C96B]" />
+                <span>Continuar leyendo</span>
+              </h2>
+              <span className="text-[11px] text-[#9E9BA3]">Guardado automáticamente</span>
+            </div>
+            <div className="flex gap-3 overflow-x-auto no-scrollbar pb-1">
+              {continueReadingItems.map(({ comic, progress }) => (
+                <button
+                  key={comic.comicId}
+                  type="button"
+                  onClick={() => onSelectComic(comic)}
+                  className="group w-28 sm:w-32 shrink-0 flex flex-col gap-1.5 text-left cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#F4C96B] rounded-xl"
+                >
+                  <div className="relative aspect-[9/16] w-full rounded-xl overflow-hidden bg-[#141419] ring-1 ring-[#F4C96B]/28">
+                    <CoverArtwork
+                      src={comic.coverUrl}
+                      alt={`Continuar ${comic.title}`}
+                      title={comic.title}
+                      author={comic.authorName}
+                      genre={comic.genre}
+                      className="transition-transform duration-300 group-hover:scale-[1.03]"
+                    />
+                    <div className="absolute inset-x-0 bottom-0 h-1.5 bg-black/70">
+                      <div
+                        className="h-full bg-gradient-to-r from-[#DC323C] to-[#F4C96B]"
+                        style={{ width: `${Math.max(4, Math.min(100, progress.progressPercent))}%` }}
+                      />
+                    </div>
+                  </div>
+                  <p className="font-display text-xs font-bold text-[#F7F5F2] truncate leading-tight">
+                    {comic.title}
+                  </p>
+                  <p className="text-[10px] text-[#F4C96B] tabular-nums truncate">
+                    {progress.episodeNumber > 0 ? `Cap. ${progress.episodeNumber} · ` : ''}
+                    {progress.progressPercent}%
+                  </p>
+                </button>
+              ))}
+            </div>
+          </section>
+        )}
+
         {!loading && !errorMsg && filteredComics.length > 0 && (
           <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-4 sm:gap-6">
             {filteredComics.map((comic) => {
               const isFav = favoriteIds.has(comic.comicId);
+              const prog = readingProgressMap[comic.comicId];
               return (
                 <div key={comic.comicId} className="group flex flex-col gap-2.5">
                   <div className="relative aspect-[9/16] w-full rounded-xl overflow-hidden bg-[#141419] ring-1 ring-white/10">
@@ -400,6 +465,22 @@ export function CatalogView({
                     >
                       <Heart className={`w-4 h-4 ${isFav ? 'fill-current' : ''}`} />
                     </button>
+
+                    {prog && prog.progressPercent > 0 && (
+                      <div
+                        aria-label={`Avance de lectura: ${prog.progressPercent}%`}
+                        className="absolute inset-x-0 bottom-0 h-1.5 bg-black/70 pointer-events-none"
+                      >
+                        <div
+                          className={`h-full ${
+                            prog.completed
+                              ? 'bg-[#7DF3B4]'
+                              : 'bg-gradient-to-r from-[#DC323C] to-[#F4C96B]'
+                          }`}
+                          style={{ width: `${Math.max(4, Math.min(100, prog.progressPercent))}%` }}
+                        />
+                      </div>
+                    )}
                   </div>
 
                   <div className="flex flex-col gap-0.5 px-0.5">
@@ -442,6 +523,17 @@ export function CatalogView({
                           {comic.format === 'text' ? 'Solo texto' : '9:16'}
                         </span>
                       </p>
+                      {prog && prog.progressPercent > 0 && (
+                        <p
+                          className={`text-[10px] font-semibold tabular-nums ${
+                            prog.completed ? 'text-[#7DF3B4]' : 'text-[#F4C96B]'
+                          }`}
+                        >
+                          {prog.completed
+                            ? 'Lectura completada'
+                            : `Continuar · ${prog.episodeNumber > 0 ? `Cap. ${prog.episodeNumber} · ` : ''}${prog.progressPercent}%`}
+                        </p>
+                      )}
                     </button>
                     {comic.tags && comic.tags.length > 0 && (
                       <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 pt-0.5">

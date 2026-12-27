@@ -35,6 +35,7 @@ import {
   type FollowedAuthor,
   type ReaderComicStat,
   type ReaderProfile,
+  type ReadingProgress,
   type TextAlignment,
   type WorkFormat,
 } from '../types';
@@ -467,6 +468,118 @@ export async function recordEngagedReadProgress(
     }
   } catch {
     // Non-blocking
+  }
+}
+
+// === Automatic Reading Progress (Netflix/HBO-style resume across devices) ===
+export async function fetchReadingProgress(
+  readerId: string,
+  comicId: string,
+): Promise<ReadingProgress | null> {
+  if (!ID_PATTERN.test(readerId) || !ID_PATTERN.test(comicId)) return null;
+  try {
+    const snap = await getDoc(doc(db, 'readers', readerId, 'readingProgress', comicId));
+    if (!snap.exists()) return null;
+    return snap.data() as ReadingProgress;
+  } catch {
+    return null;
+  }
+}
+
+export async function fetchAllReadingProgress(readerId: string): Promise<ReadingProgress[]> {
+  if (!ID_PATTERN.test(readerId)) return [];
+  const path = `readers/${readerId}/readingProgress`;
+  try {
+    const q = query(collection(db, 'readers', readerId, 'readingProgress'), limit(50));
+    const snap = await getDocs(q);
+    const items = snap.docs.map((d) => d.data() as ReadingProgress);
+    return items.sort((a, b) => {
+      const aSec = (a.updatedAt as { seconds?: number } | undefined)?.seconds ?? 0;
+      const bSec = (b.updatedAt as { seconds?: number } | undefined)?.seconds ?? 0;
+      return bSec - aSec;
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+export interface SaveReadingProgressInput {
+  readerId: string;
+  comic: ComicWork;
+  episodeId: string;
+  episodeNumber: number;
+  episodeTitle: string;
+  pageKey: string;
+  pageIndex: number;
+  totalPages: number;
+  completed: boolean;
+}
+
+export async function saveReadingProgress(
+  input: SaveReadingProgressInput,
+): Promise<ReadingProgress | null> {
+  if (!ID_PATTERN.test(input.readerId) || !ID_PATTERN.test(input.comic.comicId)) return null;
+  if (input.comic.status !== 'published') return null;
+
+  const safeEpisodeId = input.episodeId && ID_PATTERN.test(input.episodeId) ? input.episodeId : '';
+  const safeTotal = Math.max(1, Math.min(5000, Math.floor(input.totalPages)));
+  const safeIndex = Math.max(0, Math.min(safeTotal - 1, Math.floor(input.pageIndex)));
+  const safePercent = input.completed
+    ? 100
+    : Math.max(0, Math.min(99, Math.round((safeIndex / Math.max(1, safeTotal - 1)) * 100)));
+
+  const safeTitle = input.comic.title.trim().slice(0, LIMITS.titleMax);
+  const safeAuthorName = input.comic.authorName.trim().slice(0, LIMITS.displayNameMax);
+  if (safeTitle.length < LIMITS.titleMin || safeAuthorName.length < LIMITS.displayNameMin) {
+    return null;
+  }
+
+  const rawCover = (input.comic.coverUrl ?? '').trim().slice(0, LIMITS.coverUrlMax);
+  const safeCover =
+    rawCover && (HTTPS_URL_PATTERN.test(rawCover) || DATA_IMAGE_PATTERN.test(rawCover))
+      ? rawCover
+      : '';
+
+  const safePageKey = (input.pageKey || `page-${safeIndex}`).slice(0, 200);
+  const payload: ReadingProgress = {
+    comicId: input.comic.comicId,
+    readerId: input.readerId,
+    title: safeTitle,
+    authorName: safeAuthorName,
+    genre: input.comic.genre,
+    coverUrl: safeCover,
+    episodeId: safeEpisodeId,
+    episodeNumber: Math.max(0, Math.min(LIMITS.episodeNumberMax, Math.floor(input.episodeNumber))),
+    episodeTitle: (input.episodeTitle ?? '').trim().slice(0, LIMITS.titleMax),
+    pageKey: safePageKey,
+    pageIndex: safeIndex,
+    totalPages: safeTotal,
+    progressPercent: safePercent,
+    completed: Boolean(input.completed),
+  };
+
+  try {
+    await setDoc(doc(db, 'readers', input.readerId, 'readingProgress', input.comic.comicId), {
+      ...payload,
+      updatedAt: serverTimestamp(),
+    });
+    return {
+      ...payload,
+      updatedAt: { seconds: Math.floor(Date.now() / 1000) },
+    };
+  } catch {
+    // Non-blocking: never interrupt reading experience
+    return null;
+  }
+}
+
+export async function deleteReadingProgress(readerId: string, comicId: string): Promise<void> {
+  if (!ID_PATTERN.test(readerId) || !ID_PATTERN.test(comicId)) return;
+  const path = `readers/${readerId}/readingProgress/${comicId}`;
+  try {
+    await deleteDoc(doc(db, 'readers', readerId, 'readingProgress', comicId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
   }
 }
 

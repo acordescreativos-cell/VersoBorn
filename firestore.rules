@@ -334,6 +334,61 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidReadingProgress(data, readerId, comicId) {
+      return data.keys().hasAll([
+          'comicId',
+          'readerId',
+          'title',
+          'authorName',
+          'genre',
+          'coverUrl',
+          'episodeId',
+          'episodeNumber',
+          'episodeTitle',
+          'pageKey',
+          'pageIndex',
+          'totalPages',
+          'progressPercent',
+          'completed',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'comicId',
+          'readerId',
+          'title',
+          'authorName',
+          'genre',
+          'coverUrl',
+          'episodeId',
+          'episodeNumber',
+          'episodeTitle',
+          'pageKey',
+          'pageIndex',
+          'totalPages',
+          'progressPercent',
+          'completed',
+          'updatedAt'
+        ])
+        && data.comicId == comicId
+        && isValidId(data.comicId)
+        && data.readerId == readerId
+        && data.readerId == request.auth.uid
+        && isValidId(data.readerId)
+        && data.title is string && data.title.size() >= 2 && data.title.size() <= 100
+        && data.authorName is string && data.authorName.size() >= 2 && data.authorName.size() <= 80
+        && isValidGenre(data.genre)
+        && isValidImageSource(data.coverUrl, 200000)
+        && data.episodeId is string && data.episodeId.size() <= 128 && (data.episodeId.size() == 0 || isValidId(data.episodeId))
+        && data.episodeNumber is int && data.episodeNumber >= 0 && data.episodeNumber <= 500
+        && data.episodeTitle is string && data.episodeTitle.size() <= 100
+        && data.pageKey is string && data.pageKey.size() >= 1 && data.pageKey.size() <= 200
+        && data.pageIndex is int && data.pageIndex >= 0 && data.pageIndex <= 5000
+        && data.totalPages is int && data.totalPages >= 1 && data.totalPages <= 5000
+        && data.progressPercent is int && data.progressPercent >= 0 && data.progressPercent <= 100
+        && data.completed is bool
+        && data.updatedAt is timestamp;
+    }
+
     function isValidComic(data, comicId) {
       return data.keys().hasAll([
           'comicId',
@@ -767,6 +822,48 @@ service cloud.firestore {
           && incoming().readerId == existing().readerId
           && incoming().comicId == existing().comicId
           && incoming().updatedAt == request.time;
+
+        allow delete: if isVerifiedUser()
+          && isValidId(readerId)
+          && isValidId(comicId)
+          && isOwner(readerId);
+      }
+
+      match /readingProgress/{comicId} {
+        allow get: if isVerifiedUser() && isValidId(readerId) && isValidId(comicId) && isOwner(readerId);
+        allow list: if isVerifiedUser() && isValidId(readerId) && isOwner(readerId);
+
+        allow create: if isVerifiedUser()
+          && isValidId(readerId)
+          && isValidId(comicId)
+          && isOwner(readerId)
+          && isValidReadingProgress(incoming(), readerId, comicId)
+          && incoming().updatedAt == request.time
+          && isParentComicPublished(comicId);
+
+        allow update: if isVerifiedUser()
+          && isValidId(readerId)
+          && isValidId(comicId)
+          && isOwner(readerId)
+          && isValidReadingProgress(incoming(), readerId, comicId)
+          && incoming().readerId == existing().readerId
+          && incoming().comicId == existing().comicId
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'title',
+            'authorName',
+            'genre',
+            'coverUrl',
+            'episodeId',
+            'episodeNumber',
+            'episodeTitle',
+            'pageKey',
+            'pageIndex',
+            'totalPages',
+            'progressPercent',
+            'completed',
+            'updatedAt'
+          ]);
 
         allow delete: if isVerifiedUser()
           && isValidId(readerId)
