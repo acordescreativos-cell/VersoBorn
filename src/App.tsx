@@ -12,9 +12,10 @@ import {
   fetchReaderProfile,
   followAuthor,
   removeFavoriteComic,
+  saveReaderProfile,
   unfollowAuthor,
 } from './services/comicService';
-import type { AppView, AuthorProfile, ComicWork, ReaderProfile, ReadingProgress } from './types';
+import { LIMITS, type AppView, type AuthorProfile, type ComicWork, type ReaderProfile, type ReadingProgress } from './types';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { HomeShowcaseSlide } from './components/HomeShowcaseSlide';
 import { CatalogView } from './components/CatalogView';
@@ -176,9 +177,29 @@ function AppShell() {
             nextProgressMap[item.comicId] = item;
           }
           setReadingProgressMap(nextProgressMap);
+          let resolvedReader = reader;
+          if (author && !resolvedReader && (firebaseUser.email ?? '').trim().length >= 3) {
+            try {
+              resolvedReader = await saveReaderProfile({
+                readerId: firebaseUser.uid,
+                email: (firebaseUser.email ?? '').trim(),
+                displayName: author.displayName,
+                handle: author.handle,
+                bio: author.bio.slice(0, LIMITS.readerBioMax),
+                avatarUrl:
+                  author.photoUrl ||
+                  (firebaseUser.photoURL && firebaseUser.photoURL.startsWith('https://')
+                    ? firebaseUser.photoURL
+                    : ''),
+                isNew: true,
+              });
+            } catch {
+              resolvedReader = null;
+            }
+          }
           setAuthorProfile(author);
-          setReaderProfile(reader);
-          if (reader) {
+          setReaderProfile(resolvedReader);
+          if (resolvedReader) {
             const [favs, nextFollowIds] = await Promise.all([
               fetchFavoriteComics(firebaseUser.uid).catch(() => []),
               loadFollowsAndUnread(firebaseUser.uid),
@@ -452,6 +473,9 @@ function AppShell() {
           onSuccess={(profile) => {
             setAuthorProfile(profile);
             navigate('studio');
+          }}
+          onReaderProfileEnsured={(ensuredReader) => {
+            setReaderProfile((prev) => prev ?? ensuredReader);
           }}
         />
       )}

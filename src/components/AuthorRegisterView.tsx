@@ -4,11 +4,13 @@ import { ArrowLeft, CheckCircle2, LogIn } from 'lucide-react';
 import { auth, googleProvider } from '../firebase';
 import {
   fetchAuthorProfile,
+  fetchReaderProfile,
   saveAuthorProfile,
+  saveReaderProfile,
   validateHandle,
   validateOptionalHttpsUrl,
 } from '../services/comicService';
-import { LIMITS, type AuthorProfile } from '../types';
+import { LIMITS, type AuthorProfile, type ReaderProfile } from '../types';
 import { TermsAndConditionsModal } from './TermsAndConditionsModal';
 import { VersoBornLogoMark } from './VersoBornLogo';
 
@@ -18,6 +20,7 @@ interface AuthorRegisterViewProps {
   checkingProfile?: boolean;
   onBack: () => void;
   onSuccess: (profile: AuthorProfile) => void;
+  onReaderProfileEnsured?: (reader: ReaderProfile) => void;
 }
 
 function suggestHandle(user: User): string {
@@ -34,6 +37,7 @@ export function AuthorRegisterView({
   checkingProfile = false,
   onBack,
   onSuccess,
+  onReaderProfileEnsured,
 }: AuthorRegisterViewProps) {
   const [displayName, setDisplayName] = useState(
     existingProfile?.displayName ?? user?.displayName ?? '',
@@ -111,15 +115,18 @@ export function AuthorRegisterView({
 
     setSubmitting(true);
     try {
+      const safeEmail = (user.email ?? '').trim();
+      const safePhoto =
+        user.photoURL && user.photoURL.startsWith('https://') ? user.photoURL : '';
       const saved = await saveAuthorProfile({
         authorId: user.uid,
-        email: user.email ?? '',
+        email: safeEmail,
         displayName,
         handle,
         bio,
         country,
         socialUrl,
-        photoUrl: user.photoURL && user.photoURL.startsWith('https://') ? user.photoURL : '',
+        photoUrl: safePhoto,
         isNew: !existingProfile,
       });
       if (!existingProfile) {
@@ -127,6 +134,27 @@ export function AuthorRegisterView({
           localStorage.setItem('vb_terms_accepted_v1', new Date().toISOString());
         } catch {
           // ignore storage quota/privacy restrictions
+        }
+        if (safeEmail.length >= 3) {
+          try {
+            const existingReader = await fetchReaderProfile(user.uid).catch(() => null);
+            if (existingReader) {
+              onReaderProfileEnsured?.(existingReader);
+            } else {
+              const autoReader = await saveReaderProfile({
+                readerId: user.uid,
+                email: safeEmail,
+                displayName: saved.displayName,
+                handle: saved.handle,
+                bio: saved.bio.slice(0, LIMITS.readerBioMax),
+                avatarUrl: saved.photoUrl ?? safePhoto,
+                isNew: true,
+              });
+              onReaderProfileEnsured?.(autoReader);
+            }
+          } catch {
+            // Never block author registration if reader auto-activation fails
+          }
         }
       }
       onSuccess(saved);
