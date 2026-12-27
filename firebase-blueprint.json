@@ -131,7 +131,8 @@
         "coverUrl": { "type": "string", "minLength": 0, "maxLength": 200000 },
         "episodeCount": { "type": "number" },
         "isMature": { "type": "boolean", "description": "Adult / +18 content rating flag (Wattpad-style)." },
-        "isFeatured": { "type": "boolean", "description": "Superuser-curated featured work flag." },
+        "isFeatured": { "type": "boolean", "description": "Superuser-curated or paid 30-day boost featured work flag." },
+        "featuredUntilMs": { "type": "number", "description": "Epoch timestamp in ms when a paid 30-day boost expires (0 or omitted for manual featured)." },
         "isBlocked": { "type": "boolean", "description": "Superuser moderation lock flag hiding the work from public catalog." },
         "blockedReason": { "type": "string", "minLength": 0, "maxLength": 500, "description": "Reason recorded when a superuser blocks a work." },
         "tags": { "type": "array", "description": "Up to 15 '#' discovery hashtags normalized without leading #." },
@@ -283,6 +284,29 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["comicId", "readerId", "title", "authorName", "genre", "coverUrl", "episodeId", "episodeNumber", "episodeTitle", "pageKey", "pageIndex", "totalPages", "progressPercent", "completed", "updatedAt"]
+    },
+    "ComicBoost": {
+      "title": "ComicBoost",
+      "description": "Paid author work boost request ($5.00 USD fixed for 30 days in Obras destacadas e impulsadas), verified by superuser.",
+      "type": "object",
+      "properties": {
+        "boostId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "authorId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "authorName": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "authorHandle": { "type": "string", "minLength": 3, "maxLength": 40, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "comicId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "comicTitle": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "amount": { "type": "number" },
+        "durationDays": { "type": "number" },
+        "concept": { "type": "string", "enum": ["Impulso de obra (30 días)"] },
+        "requestDate": { "type": "string", "minLength": 6, "maxLength": 32 },
+        "status": { "type": "string", "enum": ["pendiente", "confirmada", "expirada", "rechazada"] },
+        "activatedAt": { "type": "string", "minLength": 0, "maxLength": 40 },
+        "expiresAtMs": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["boostId", "authorId", "authorName", "authorHandle", "comicId", "comicTitle", "amount", "durationDays", "concept", "requestDate", "status", "activatedAt", "expiresAtMs", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -297,6 +321,7 @@
     "/authorUpdates/{updateId}": { "schema": { "$ref": "#/entities/AuthorUpdate" }, "description": "Public activity feed of newly published works and chapters." },
     "/moderationNotices/{noticeId}": { "schema": { "$ref": "#/entities/ModerationNotice" }, "description": "Private warning/block notices between superuser and targeted authors." },
     "/donations/{donationId}": { "schema": { "$ref": "#/entities/AuthorDonation" }, "description": "Locked $1.99 support donations for royalty distribution (70% author / 30% VersoBorn)." },
+    "/boosts/{boostId}": { "schema": { "$ref": "#/entities/ComicBoost" }, "description": "Author work boost payment records ($5.00 USD for 30 days featured placement)." },
     "/comics/{comicId}": { "schema": { "$ref": "#/entities/Comic" }, "description": "Text stories and 9:16 ComicArt works." },
     "/comics/{comicId}/episodes/{episodeId}": { "schema": { "$ref": "#/entities/Episode" }, "description": "Episodes/chapters belonging to a work." },
     "/comics/{comicId}/episodes/{episodeId}/panels/{panelId}": { "schema": { "$ref": "#/entities/ComicPanel" }, "description": "Ordered 9:16 JPG/PNG panel images for ComicArt episodes." }

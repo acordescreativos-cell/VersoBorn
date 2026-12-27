@@ -100,6 +100,7 @@ export async function toggleComicFeatured(comicId: string, nextFeatured: boolean
   try {
     await updateDoc(doc(db, 'comics', comicId), {
       isFeatured: Boolean(nextFeatured),
+      featuredUntilMs: 0,
       updatedAt: serverTimestamp(),
     });
   } catch (error) {

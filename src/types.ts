@@ -82,6 +82,35 @@ export const ROYALTY_CONFIG = {
     'https://pagos.wompi.sv/IntentoPago/Redirect?id=0709af6c-ee7d-40e5-b817-5f97b2cf3360&esWidget=1',
 } as const;
 
+export const BOOST_CONFIG = {
+  amount: 5,
+  durationDays: 30,
+  concept: 'Impulso de obra (30 días)',
+  currency: 'USD',
+  wompiBoostUrl:
+    'https://pagos.wompi.sv/IntentoPago/Redirect?id=c196e7d7-6a83-4ad8-9894-bc8796b1d72d&esWidget=1',
+} as const;
+
+export type BoostStatus = 'pendiente' | 'confirmada' | 'expirada' | 'rechazada';
+
+export interface ComicBoost {
+  boostId: string;
+  authorId: string;
+  authorName: string;
+  authorHandle: string;
+  comicId: string;
+  comicTitle: string;
+  amount: number;
+  durationDays: number;
+  concept: string;
+  requestDate: string;
+  status: BoostStatus;
+  activatedAt: string;
+  expiresAtMs: number;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
 export type DonationStatus = 'pendiente' | 'confirmada' | 'pagada' | 'rechazada';
 
 export interface AuthorDonation {
@@ -187,6 +216,7 @@ export interface ComicWork {
   episodeCount: number;
   isMature?: boolean;
   isFeatured?: boolean;
+  featuredUntilMs?: number;
   isBlocked?: boolean;
   blockedReason?: string;
   tags?: string[];

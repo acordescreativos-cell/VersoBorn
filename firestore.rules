@@ -223,6 +223,60 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidBoost(data, boostId) {
+      return data.keys().hasAll([
+          'boostId',
+          'authorId',
+          'authorName',
+          'authorHandle',
+          'comicId',
+          'comicTitle',
+          'amount',
+          'durationDays',
+          'concept',
+          'requestDate',
+          'status',
+          'activatedAt',
+          'expiresAtMs',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'boostId',
+          'authorId',
+          'authorName',
+          'authorHandle',
+          'comicId',
+          'comicTitle',
+          'amount',
+          'durationDays',
+          'concept',
+          'requestDate',
+          'status',
+          'activatedAt',
+          'expiresAtMs',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.boostId == boostId
+        && isValidId(data.boostId)
+        && data.authorId == request.auth.uid
+        && isValidId(data.authorId)
+        && data.authorName is string && data.authorName.size() >= 2 && data.authorName.size() <= 80
+        && isValidHandle(data.authorHandle)
+        && isValidId(data.comicId)
+        && data.comicTitle is string && data.comicTitle.size() >= 2 && data.comicTitle.size() <= 100
+        && data.amount == 5
+        && data.durationDays == 30
+        && data.concept == 'Impulso de obra (30 días)'
+        && data.requestDate is string && data.requestDate.size() >= 6 && data.requestDate.size() <= 32
+        && data.status in ['pendiente', 'confirmada', 'expirada', 'rechazada']
+        && data.activatedAt is string && data.activatedAt.size() <= 40
+        && data.expiresAtMs is number && data.expiresAtMs >= 0
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
     function isValidReader(data, readerId) {
       return data.keys().hasAll(['readerId', 'displayName', 'handle', 'bio', 'avatarUrl', 'createdAt', 'updatedAt'])
         && data.keys().hasOnly(['readerId', 'displayName', 'handle', 'bio', 'avatarUrl', 'createdAt', 'updatedAt'])
@@ -420,6 +474,7 @@ service cloud.firestore {
           'episodeCount',
           'isMature',
           'isFeatured',
+          'featuredUntilMs',
           'isBlocked',
           'blockedReason',
           'tags',
@@ -447,6 +502,7 @@ service cloud.firestore {
         && data.episodeCount is int && data.episodeCount >= 0 && data.episodeCount <= 500
         && (!('isMature' in data) || data.isMature is bool)
         && (!('isFeatured' in data) || data.isFeatured is bool)
+        && (!('featuredUntilMs' in data) || (data.featuredUntilMs is number && data.featuredUntilMs >= 0))
         && (!('isBlocked' in data) || data.isBlocked is bool)
         && (!('blockedReason' in data) || (data.blockedReason is string && data.blockedReason.size() <= 500))
         && (!('tags' in data) || isValidTags(data.tags))
@@ -955,6 +1011,35 @@ service cloud.firestore {
       allow delete: if isSuperAdmin() && isValidId(donationId);
     }
 
+    // === Author Paid Work Boosts ($5.00 USD / 30 days Featured placement) ===
+    match /boosts/{boostId} {
+      allow get: if isSuperAdmin()
+        || (isValidId(boostId) && isVerifiedUser() && resource.data.authorId == request.auth.uid);
+
+      allow list: if isSuperAdmin()
+        || (isVerifiedUser() && resource.data.authorId == request.auth.uid);
+
+      allow create: if isVerifiedUser()
+        && isValidId(boostId)
+        && isValidBoost(incoming(), boostId)
+        && incoming().status == 'pendiente'
+        && incoming().activatedAt == ''
+        && incoming().expiresAtMs == 0
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && isParentComicOwner(incoming().comicId);
+
+      allow update: if isSuperAdmin()
+        && isValidId(boostId)
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'activatedAt', 'expiresAtMs', 'updatedAt'])
+        && incoming().status in ['pendiente', 'confirmada', 'expirada', 'rechazada']
+        && incoming().activatedAt is string && incoming().activatedAt.size() <= 40
+        && incoming().expiresAtMs is number && incoming().expiresAtMs >= 0
+        && incoming().updatedAt == request.time;
+
+      allow delete: if isSuperAdmin() && isValidId(boostId);
+    }
+
     // === Comic Works & Text Stories ===
     match /comics/{comicId} {
       allow get: if isSuperAdmin()
@@ -974,6 +1059,7 @@ service cloud.firestore {
         && isValidId(comicId)
         && isValidComic(incoming(), comicId)
         && incoming().get('isFeatured', false) == false
+        && incoming().get('featuredUntilMs', 0) == 0
         && incoming().get('isBlocked', false) == false
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time
@@ -1016,12 +1102,14 @@ service cloud.firestore {
             isSuperAdmin()
             && incoming().diff(existing()).affectedKeys().hasOnly([
               'isFeatured',
+              'featuredUntilMs',
               'isBlocked',
               'blockedReason',
               'status',
               'updatedAt'
             ])
             && (!('isFeatured' in incoming()) || incoming().isFeatured is bool)
+            && (!('featuredUntilMs' in incoming()) || (incoming().featuredUntilMs is number && incoming().featuredUntilMs >= 0))
             && (!('isBlocked' in incoming()) || incoming().isBlocked is bool)
             && (!('blockedReason' in incoming()) || (incoming().blockedReason is string && incoming().blockedReason.size() <= 500))
             && isValidStatus(incoming().status)

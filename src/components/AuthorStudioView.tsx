@@ -53,7 +53,8 @@ import {
 import { AuthorBankSection } from './AuthorBankSection';
 import { ComicArtStudioEditorView } from './ComicArtStudioEditorView';
 import { CoverArtwork } from './CoverArtwork';
-import { PayPalBoostModal } from './PayPalBoostModal';
+import { getRemainingBoostDays, isComicActivelyFeatured } from '../utils/discoveryAlgorithm';
+import { BoostWorkModal } from './BoostWorkModal';
 import { WompiSupportButton } from './WompiSupportButton';
 import { TagsAndMatureFields } from './TagsAndMatureFields';
 import { TextStoryEditorView } from './TextStoryEditorView';
@@ -1135,10 +1136,13 @@ export function AuthorStudioView({
                       <h4 className="font-display text-base sm:text-lg font-bold leading-snug truncate">
                         {comic.title}
                       </h4>
-                      {comic.isFeatured && (
+                      {isComicActivelyFeatured(comic) && (
                         <span className="inline-flex items-center gap-0.5 text-[10px] font-bold text-[#F4C96B] shrink-0">
                           <Star className="w-3 h-3 fill-current" />
-                          Destacada
+                          {(() => {
+                            const days = getRemainingBoostDays(comic);
+                            return days ? `Impulsada · ${days}d` : 'Destacada';
+                          })()}
                         </span>
                       )}
                       {comic.isBlocked && (
@@ -1279,7 +1283,7 @@ export function AuthorStudioView({
       )}
 
       {boostTargetComic && (
-        <PayPalBoostModal comic={boostTargetComic} onClose={() => setBoostTargetComic(null)} />
+        <BoostWorkModal comic={boostTargetComic} onClose={() => setBoostTargetComic(null)} />
       )}
     </div>
   );

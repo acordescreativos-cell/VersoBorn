@@ -18,6 +18,8 @@ import { fetchPublishedComics } from '../services/comicService';
 import {
   computeDiscoveryScore,
   formatCompactCount,
+  getRemainingBoostDays,
+  isComicActivelyFeatured,
   normalizeTag,
 } from '../utils/discoveryAlgorithm';
 import { CoverArtwork } from './CoverArtwork';
@@ -130,6 +132,22 @@ export function CatalogView({
     const present = new Set<ComicGenre>(comics.map((c) => c.genre));
     return ['Todos', ...COMIC_GENRES.filter((g) => present.has(g))];
   }, [comics]);
+
+  const isDefaultUnfilteredView = !searchQuery && selectedGenre === 'Todos' && !selectedTag;
+
+  const featuredComics = useMemo(() => {
+    if (!isDefaultUnfilteredView) return [];
+    const nowMs = Date.now();
+    return comics
+      .filter((c) => isComicActivelyFeatured(c, nowMs))
+      .sort((a, b) => (b.featuredUntilMs ?? 0) - (a.featuredUntilMs ?? 0));
+  }, [comics, isDefaultUnfilteredView]);
+
+  const rankedComics = useMemo(() => {
+    if (!isDefaultUnfilteredView || featuredComics.length === 0) return filteredComics;
+    const featuredIds = new Set(featuredComics.map((c) => c.comicId));
+    return filteredComics.filter((c) => !featuredIds.has(c.comicId));
+  }, [filteredComics, featuredComics, isDefaultUnfilteredView]);
 
   const continueReadingItems = useMemo(() => {
     const byId = new Map(comics.map((c) => [c.comicId, c]));
@@ -425,81 +443,191 @@ export function CatalogView({
           </section>
         )}
 
-        {!loading && !errorMsg && filteredComics.length > 0 && (
-          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-4 sm:gap-6">
-            {filteredComics.map((comic) => {
-              const isFav = favoriteIds.has(comic.comicId);
-              const prog = readingProgressMap[comic.comicId];
-              return (
-                <div key={comic.comicId} className="group flex flex-col gap-2.5">
-                  <div className="relative aspect-[9/16] w-full rounded-xl overflow-hidden bg-[#141419] ring-1 ring-white/10">
-                    <button
-                      type="button"
-                      onClick={() => onSelectComic(comic)}
-                      className="w-full h-full block cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E63946]"
-                      aria-label={`Leer ${comic.title}`}
-                    >
-                      <CoverArtwork
-                        src={comic.coverUrl}
-                        alt={`Portada de ${comic.title}`}
-                        title={comic.title}
-                        author={comic.authorName}
-                        genre={comic.genre}
-                        className="transition-transform duration-300 group-hover:scale-[1.03]"
-                      />
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => onToggleFavorite(comic)}
-                      aria-label={
-                        isFav
-                          ? `Quitar ${comic.title} de favoritos`
-                          : `Añadir ${comic.title} a favoritos`
-                      }
-                      className={`absolute top-2.5 right-2.5 min-h-[40px] min-w-[40px] rounded-full backdrop-blur-md flex items-center justify-center transition-colors cursor-pointer ${
-                        isFav
-                          ? 'bg-[#E63946] text-white'
-                          : 'bg-black/50 text-[#F7F5F2] hover:bg-black/75'
-                      }`}
-                    >
-                      <Heart className={`w-4 h-4 ${isFav ? 'fill-current' : ''}`} />
-                    </button>
-
-                    {prog && prog.progressPercent > 0 && (
-                      <div
-                        aria-label={`Avance de lectura: ${prog.progressPercent}%`}
-                        className="absolute inset-x-0 bottom-0 h-1.5 bg-black/70 pointer-events-none"
+        {!loading && !errorMsg && featuredComics.length > 0 && (
+          <section
+            className="mb-8 flex flex-col gap-3 rounded-2xl bg-[#111526]/80 border border-[#F4C96B]/28 p-4 sm:p-5"
+            aria-label="Obras destacadas e impulsadas"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2 className="font-display text-sm sm:text-base font-bold text-[#F4C96B] inline-flex items-center gap-2">
+                <Star className="w-4 h-4 fill-current" />
+                <span>Obras destacadas e impulsadas</span>
+              </h2>
+              <span className="text-[11px] text-[#C9CFE6]">
+                Impulso activo en portada
+              </span>
+            </div>
+            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-4 sm:gap-5">
+              {featuredComics.map((comic) => {
+                const isFav = favoriteIds.has(comic.comicId);
+                const prog = readingProgressMap[comic.comicId];
+                const remDays = getRemainingBoostDays(comic);
+                return (
+                  <div key={comic.comicId} className="group flex flex-col gap-2">
+                    <div className="relative aspect-[9/16] w-full rounded-xl overflow-hidden bg-[#141419] ring-2 ring-[#F4C96B]/45 shadow-[0_12px_32px_rgba(244,201,107,0.12)]">
+                      <button
+                        type="button"
+                        onClick={() => onSelectComic(comic)}
+                        className="w-full h-full block cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#F4C96B]"
+                        aria-label={`Leer ${comic.title}`}
                       >
-                        <div
-                          className={`h-full ${
-                            prog.completed
-                              ? 'bg-[#7DF3B4]'
-                              : 'bg-gradient-to-r from-[#DC323C] to-[#F4C96B]'
-                          }`}
-                          style={{ width: `${Math.max(4, Math.min(100, prog.progressPercent))}%` }}
+                        <CoverArtwork
+                          src={comic.coverUrl}
+                          alt={`Portada de ${comic.title}`}
+                          title={comic.title}
+                          author={comic.authorName}
+                          genre={comic.genre}
+                          className="transition-transform duration-300 group-hover:scale-[1.03]"
                         />
-                      </div>
-                    )}
-                  </div>
+                      </button>
 
-                  <div className="flex flex-col gap-0.5 px-0.5">
+                      <span className="absolute top-2.5 left-2.5 px-2 py-0.5 rounded-md bg-[#090B14]/85 backdrop-blur-sm border border-[#F4C96B]/45 text-[10px] font-bold text-[#F4C96B] inline-flex items-center gap-1 pointer-events-none">
+                        <Star className="w-3 h-3 fill-current" />
+                        {remDays ? `Impulsada · ${remDays}d` : 'Destacada'}
+                      </span>
+
+                      <button
+                        type="button"
+                        onClick={() => onToggleFavorite(comic)}
+                        aria-label={
+                          isFav
+                            ? `Quitar ${comic.title} de favoritos`
+                            : `Añadir ${comic.title} a favoritos`
+                        }
+                        className={`absolute top-2.5 right-2.5 min-h-[38px] min-w-[38px] rounded-full backdrop-blur-md flex items-center justify-center transition-colors cursor-pointer ${
+                          isFav
+                            ? 'bg-[#E63946] text-white'
+                            : 'bg-black/55 text-[#F7F5F2] hover:bg-black/75'
+                        }`}
+                      >
+                        <Heart className={`w-4 h-4 ${isFav ? 'fill-current' : ''}`} />
+                      </button>
+
+                      {prog && prog.progressPercent > 0 && (
+                        <div className="absolute inset-x-0 bottom-0 h-1.5 bg-black/70 pointer-events-none">
+                          <div
+                            className={`h-full ${
+                              prog.completed
+                                ? 'bg-[#7DF3B4]'
+                                : 'bg-gradient-to-r from-[#DC323C] to-[#F4C96B]'
+                            }`}
+                            style={{ width: `${Math.max(4, Math.min(100, prog.progressPercent))}%` }}
+                          />
+                        </div>
+                      )}
+                    </div>
+
                     <button
                       type="button"
                       onClick={() => onSelectComic(comic)}
-                      className="text-left flex flex-col gap-0.5 cursor-pointer"
+                      className="text-left flex flex-col gap-0.5 cursor-pointer px-0.5"
                     >
-                      <div className="flex items-start justify-between gap-1.5">
-                        <h3 className="font-display text-sm sm:text-base font-bold text-[#F7F5F2] leading-snug line-clamp-2 group-hover:text-white">
-                          {comic.title}
-                        </h3>
-                        <div className="flex items-center gap-1 shrink-0 mt-0.5">
-                          {comic.isFeatured && (
-                            <span className="inline-flex items-center gap-0.5 text-[10px] font-bold text-[#F4C96B]">
-                              <Star className="w-3 h-3 fill-current" />
-                              Destacada
-                            </span>
-                          )}
+                      <h3 className="font-display text-sm font-bold text-[#F7F5F2] leading-snug line-clamp-2 group-hover:text-white">
+                        {comic.title}
+                      </h3>
+                      <p className="text-xs text-[#9E9BA3] truncate">
+                        {comic.authorName} · {comic.genre}
+                      </p>
+                      <p className="text-[11px] text-[#F4C96B] inline-flex items-center gap-1 tabular-nums">
+                        <Eye className="w-3 h-3" />
+                        {formatCompactCount(comic.readsCount ?? 0)}
+                      </p>
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+          </section>
+        )}
+
+        {!loading && !errorMsg && rankedComics.length > 0 && (
+          <>
+            {featuredComics.length > 0 && (
+              <div className="flex items-center justify-between mb-3">
+                <h2 className="font-display text-sm sm:text-base font-bold text-[#F7F5F2] inline-flex items-center gap-2">
+                  <Flame className="w-4 h-4 text-[#E63946]" />
+                  <span>Ranking de lecturas</span>
+                </h2>
+                <span className="text-[11px] text-[#9E9BA3]">
+                  Ordenado por tendencias y lecturas
+                </span>
+              </div>
+            )}
+            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-4 sm:gap-6">
+              {rankedComics.map((comic) => {
+                const isFav = favoriteIds.has(comic.comicId);
+                const prog = readingProgressMap[comic.comicId];
+                const isFeatured = isComicActivelyFeatured(comic);
+                return (
+                  <div key={comic.comicId} className="group flex flex-col gap-2.5">
+                    <div className="relative aspect-[9/16] w-full rounded-xl overflow-hidden bg-[#141419] ring-1 ring-white/10">
+                      <button
+                        type="button"
+                        onClick={() => onSelectComic(comic)}
+                        className="w-full h-full block cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E63946]"
+                        aria-label={`Leer ${comic.title}`}
+                      >
+                        <CoverArtwork
+                          src={comic.coverUrl}
+                          alt={`Portada de ${comic.title}`}
+                          title={comic.title}
+                          author={comic.authorName}
+                          genre={comic.genre}
+                          className="transition-transform duration-300 group-hover:scale-[1.03]"
+                        />
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => onToggleFavorite(comic)}
+                        aria-label={
+                          isFav
+                            ? `Quitar ${comic.title} de favoritos`
+                            : `Añadir ${comic.title} a favoritos`
+                        }
+                        className={`absolute top-2.5 right-2.5 min-h-[40px] min-w-[40px] rounded-full backdrop-blur-md flex items-center justify-center transition-colors cursor-pointer ${
+                          isFav
+                            ? 'bg-[#E63946] text-white'
+                            : 'bg-black/50 text-[#F7F5F2] hover:bg-black/75'
+                        }`}
+                      >
+                        <Heart className={`w-4 h-4 ${isFav ? 'fill-current' : ''}`} />
+                      </button>
+
+                      {prog && prog.progressPercent > 0 && (
+                        <div
+                          aria-label={`Avance de lectura: ${prog.progressPercent}%`}
+                          className="absolute inset-x-0 bottom-0 h-1.5 bg-black/70 pointer-events-none"
+                        >
+                          <div
+                            className={`h-full ${
+                              prog.completed
+                                ? 'bg-[#7DF3B4]'
+                                : 'bg-gradient-to-r from-[#DC323C] to-[#F4C96B]'
+                            }`}
+                            style={{ width: `${Math.max(4, Math.min(100, prog.progressPercent))}%` }}
+                          />
+                        </div>
+                      )}
+                    </div>
+
+                    <div className="flex flex-col gap-0.5 px-0.5">
+                      <button
+                        type="button"
+                        onClick={() => onSelectComic(comic)}
+                        className="text-left flex flex-col gap-0.5 cursor-pointer"
+                      >
+                        <div className="flex items-start justify-between gap-1.5">
+                          <h3 className="font-display text-sm sm:text-base font-bold text-[#F7F5F2] leading-snug line-clamp-2 group-hover:text-white">
+                            {comic.title}
+                          </h3>
+                          <div className="flex items-center gap-1 shrink-0 mt-0.5">
+                            {isFeatured && (
+                              <span className="inline-flex items-center gap-0.5 text-[10px] font-bold text-[#F4C96B]">
+                                <Star className="w-3 h-3 fill-current" />
+                                Destacada
+                              </span>
+                            )}
                           {comic.isMature && (
                             <span className="inline-flex items-center gap-0.5 text-[10px] font-bold text-[#FF7B85]">
                               <ShieldAlert className="w-3 h-3" />
@@ -553,7 +681,8 @@ export function CatalogView({
                 </div>
               );
             })}
-          </div>
+            </div>
+          </>
         )}
       </main>
     </div>

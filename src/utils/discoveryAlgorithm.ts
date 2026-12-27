@@ -73,3 +73,23 @@ export function computeDiscoveryScore(comic: ComicWork, nowSec = Date.now() / 10
 
   return velocityScore + retentionScore + socialScore + freshnessScore + tagBonus;
 }
+
+/**
+ * Returns true when a comic is actively featured/boosted (not blocked and within its 30-day window if set).
+ */
+export function isComicActivelyFeatured(comic: ComicWork, nowMs = Date.now()): boolean {
+  if (!comic.isFeatured || comic.isBlocked) return false;
+  if (typeof comic.featuredUntilMs === 'number' && comic.featuredUntilMs > 0) {
+    return comic.featuredUntilMs > nowMs;
+  }
+  return true;
+}
+
+/**
+ * Returns remaining whole days for a timed boost, or null if manual/no expiration.
+ */
+export function getRemainingBoostDays(comic: ComicWork, nowMs = Date.now()): number | null {
+  if (!isComicActivelyFeatured(comic, nowMs)) return null;
+  if (typeof comic.featuredUntilMs !== 'number' || comic.featuredUntilMs <= 0) return null;
+  return Math.max(1, Math.ceil((comic.featuredUntilMs - nowMs) / 86_400_000));
+}

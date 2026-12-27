@@ -17,6 +17,7 @@ import {
   LogOut,
   Mail,
   RefreshCw,
+  Rocket,
   Search,
   Send,
   ShieldAlert,
@@ -39,7 +40,11 @@ import {
 } from '../services/adminService';
 import { fetchComicEpisodes, fetchEpisodePanels } from '../services/comicService';
 import { isSuperAdminEmail } from '../utils/admin';
-import { computeDiscoveryScore, formatCompactCount } from '../utils/discoveryAlgorithm';
+import {
+  computeDiscoveryScore,
+  formatCompactCount,
+  isComicActivelyFeatured,
+} from '../utils/discoveryAlgorithm';
 import {
   LIMITS,
   MODERATION_REASON_CATEGORIES,
@@ -51,6 +56,7 @@ import {
   type ModerationReasonCategory,
   type ModerationSeverity,
 } from '../types';
+import { AdminBoostsTab } from './AdminBoostsTab';
 import { AdminRoyaltiesTab } from './AdminRoyaltiesTab';
 import { CoverArtwork } from './CoverArtwork';
 import { RichTextRenderer } from './RichTextRenderer';
@@ -61,7 +67,7 @@ interface AdminConsoleViewProps {
   onOpenReader: (comic: ComicWork) => void;
 }
 
-type AdminTab = 'overview' | 'rankings' | 'mature' | 'users' | 'royalties' | 'notices';
+type AdminTab = 'overview' | 'rankings' | 'mature' | 'users' | 'royalties' | 'boosts' | 'notices';
 type RankingSort = 'trending' | 'popular' | 'engaged' | 'recent';
 type ContentFilter = 'all' | 'featured' | 'published' | 'draft' | 'blocked' | 'mature' | 'text' | 'comicart';
 
@@ -208,13 +214,13 @@ export function AdminConsoleView({ user, onBack, onOpenReader }: AdminConsoleVie
 
   const handleToggleFeatured = async (comic: ComicWork) => {
     setBusyComicId(comic.comicId);
-    const nextVal = !comic.isFeatured;
+    const nextVal = !isComicActivelyFeatured(comic);
     try {
       await toggleComicFeatured(comic.comicId, nextVal);
       setSnapshot((prev) => ({
         ...prev,
         comics: prev.comics.map((c) =>
-          c.comicId === comic.comicId ? { ...c, isFeatured: nextVal } : c,
+          c.comicId === comic.comicId ? { ...c, isFeatured: nextVal, featuredUntilMs: 0 } : c,
         ),
       }));
       showNoticeToast(nextVal ? `«${comic.title}» marcada como destacada.` : 'Obra quitada de destacadas.');
@@ -373,7 +379,7 @@ export function AdminConsoleView({ user, onBack, onOpenReader }: AdminConsoleVie
     const publishedCount = comics.filter((c) => c.status === 'published' && !c.isBlocked).length;
     const draftCount = comics.filter((c) => c.status === 'draft' && !c.isBlocked).length;
     const blockedCount = comics.filter((c) => Boolean(c.isBlocked)).length;
-    const featuredCount = comics.filter((c) => Boolean(c.isFeatured)).length;
+    const featuredCount = comics.filter((c) => isComicActivelyFeatured(c)).length;
     const matureComics = comics.filter((c) => Boolean(c.isMature));
     const matureAuthorIds = new Set(matureComics.map((c) => c.authorId));
     const textCount = comics.filter((c) => c.format === 'text').length;
@@ -415,7 +421,7 @@ export function AdminConsoleView({ user, onBack, onOpenReader }: AdminConsoleVie
     const q = searchQuery.trim().toLowerCase();
     const list = snapshot.comics.filter((c) => {
       if (tab === 'mature' && !c.isMature) return false;
-      if (contentFilter === 'featured' && !c.isFeatured) return false;
+      if (contentFilter === 'featured' && !isComicActivelyFeatured(c)) return false;
       if (contentFilter === 'published' && (c.status !== 'published' || c.isBlocked)) return false;
       if (contentFilter === 'draft' && (c.status !== 'draft' || c.isBlocked)) return false;
       if (contentFilter === 'blocked' && !c.isBlocked) return false;
@@ -593,6 +599,7 @@ export function AdminConsoleView({ user, onBack, onOpenReader }: AdminConsoleVie
                 { id: 'mature', label: `Moderación +18 (${metrics.matureCount})`, icon: ShieldAlert },
                 { id: 'users', label: `Usuarios (${metrics.totalAuthors + metrics.totalReaders})`, icon: Users },
                 { id: 'royalties', label: 'Distribución de regalías', icon: Coins },
+                { id: 'boosts', label: 'Impulsos ($5)', icon: Rocket },
                 { id: 'notices', label: `Avisos (${metrics.totalNotices})`, icon: BellRing },
               ] as const
             ).map(({ id, label, icon: Icon }) => {
@@ -1125,6 +1132,21 @@ export function AdminConsoleView({ user, onBack, onOpenReader }: AdminConsoleVie
 
         {/* === TAB 5: DIST. DE REGALÍAS === */}
         {tab === 'royalties' && <AdminRoyaltiesTab onToast={showNoticeToast} />}
+
+        {/* === TAB 5B: IMPULSOS ($5 / 30 DÍAS) === */}
+        {tab === 'boosts' && (
+          <AdminBoostsTab
+            onToast={showNoticeToast}
+            onComicFeaturedUpdated={(comicId, isFeatured, featuredUntilMs) => {
+              setSnapshot((prev) => ({
+                ...prev,
+                comics: prev.comics.map((c) =>
+                  c.comicId === comicId ? { ...c, isFeatured, featuredUntilMs } : c,
+                ),
+              }));
+            }}
+          />
+        )}
 
         {/* === TAB 6: SENT NOTICES === */}
         {tab === 'notices' && (
