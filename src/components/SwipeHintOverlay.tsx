@@ -48,7 +48,7 @@ export function SwipeHintOverlay({ onDismiss }: SwipeHintOverlayProps) {
       role="dialog"
       aria-modal="true"
       aria-label="Cómo leer las obras"
-      className="fixed inset-0 z-50 flex flex-col items-center justify-center bg-[#090B14]/76 backdrop-blur-[3px] px-6 text-center select-none touch-none overscroll-none animate-fade-in cursor-pointer"
+      className="fixed inset-0 z-[60] flex flex-col items-center justify-center bg-[#090B14]/76 backdrop-blur-[3px] px-6 text-center select-none touch-none overscroll-none animate-fade-in cursor-pointer"
     >
       {/* Glowing right-to-left swipe track with animated pointing hand */}
       <div className="relative w-56 h-24 mb-5 flex items-center justify-center" aria-hidden="true">

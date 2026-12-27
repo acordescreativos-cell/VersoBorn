@@ -96,6 +96,20 @@ service cloud.firestore {
         || (incoming()[key] is int && incoming()[key] == existing().get(key, 0) + 1);
     }
 
+    function isValidTrafficDayKey(dayKey) {
+      return dayKey is string
+        && dayKey.size() == 10
+        && dayKey.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$');
+    }
+
+    function isTrafficCounterStep(key) {
+      return incoming()[key] is int
+        && (
+          incoming()[key] == existing().get(key, 0)
+          || incoming()[key] == existing().get(key, 0) + 1
+        );
+    }
+
     function isValidStatus(status) {
       return status in ['draft', 'published'];
     }
@@ -1038,6 +1052,60 @@ service cloud.firestore {
         && incoming().updatedAt == request.time;
 
       allow delete: if isSuperAdmin() && isValidId(boostId);
+    }
+
+    // === Aggregated Daily Visitor Traffic (Admin-only reads; bounded +1 counter writes) ===
+    match /siteTraffic/{dayKey} {
+      allow get, list, delete: if isSuperAdmin();
+
+      allow create: if isValidTrafficDayKey(dayKey)
+        && incoming().keys().hasAll([
+          'dayKey',
+          'visits',
+          'uniqueVisitors',
+          'signedInVisits',
+          'mobileVisits',
+          'desktopVisits',
+          'updatedAt'
+        ])
+        && incoming().keys().hasOnly([
+          'dayKey',
+          'visits',
+          'uniqueVisitors',
+          'signedInVisits',
+          'mobileVisits',
+          'desktopVisits',
+          'updatedAt'
+        ])
+        && incoming().dayKey == dayKey
+        && incoming().visits is int && incoming().visits == 1
+        && incoming().uniqueVisitors is int && incoming().uniqueVisitors >= 0 && incoming().uniqueVisitors <= 1
+        && incoming().signedInVisits is int && incoming().signedInVisits >= 0 && incoming().signedInVisits <= 1
+        && incoming().mobileVisits is int && incoming().mobileVisits >= 0 && incoming().mobileVisits <= 1
+        && incoming().desktopVisits is int && incoming().desktopVisits >= 0 && incoming().desktopVisits <= 1
+        && incoming().mobileVisits + incoming().desktopVisits == 1
+        && incoming().updatedAt == request.time;
+
+      allow update: if isValidTrafficDayKey(dayKey)
+        && incoming().dayKey == existing().dayKey
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'dayKey',
+          'visits',
+          'uniqueVisitors',
+          'signedInVisits',
+          'mobileVisits',
+          'desktopVisits',
+          'updatedAt'
+        ])
+        && incoming().visits is int
+        && incoming().visits == existing().get('visits', 0) + 1
+        && isTrafficCounterStep('uniqueVisitors')
+        && isTrafficCounterStep('signedInVisits')
+        && isTrafficCounterStep('mobileVisits')
+        && isTrafficCounterStep('desktopVisits')
+        && (incoming().mobileVisits - existing().get('mobileVisits', 0))
+          + (incoming().desktopVisits - existing().get('desktopVisits', 0)) == 1
+        && incoming().updatedAt == request.time;
     }
 
     // === Comic Works & Text Stories ===

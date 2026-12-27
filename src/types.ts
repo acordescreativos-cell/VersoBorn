@@ -294,6 +294,16 @@ export interface DraftPanelItem {
   isNearNineBySixteen?: boolean;
 }
 
+export interface DailyTrafficStat {
+  dayKey: string;
+  visits: number;
+  uniqueVisitors: number;
+  signedInVisits: number;
+  mobileVisits: number;
+  desktopVisits: number;
+  updatedAt?: unknown;
+}
+
 export interface ShowcaseSlide {
   id: string;
   title: string;

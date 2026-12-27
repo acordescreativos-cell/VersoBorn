@@ -1,0 +1,410 @@
+import { useEffect, useMemo, useState } from 'react';
+import {
+  Activity,
+  Monitor,
+  RefreshCw,
+  Smartphone,
+  UserCheck,
+  Users,
+} from 'lucide-react';
+import {
+  buildDailyTrafficSeries,
+  fetchSiteTraffic,
+  getTrafficDayKey,
+} from '../services/trafficService';
+import type { DailyTrafficStat } from '../types';
+import { formatCompactCount } from '../utils/discoveryAlgorithm';
+
+type RangeDays = 7 | 14 | 30;
+
+function formatDayShort(dayKey: string): string {
+  const [y, m, d] = dayKey.split('-').map(Number);
+  if (!y || !m || !d) return dayKey;
+  return new Date(y, m - 1, d).toLocaleDateString('es-ES', {
+    day: '2-digit',
+    month: 'short',
+  });
+}
+
+function formatDayCompact(dayKey: string): string {
+  const [, m, d] = dayKey.split('-');
+  if (!m || !d) return dayKey;
+  return `${d}/${m}`;
+}
+
+export function AdminTrafficTab() {
+  const [rows, setRows] = useState<DailyTrafficStat[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [rangeDays, setRangeDays] = useState<RangeDays>(14);
+  const [selectedDayKey, setSelectedDayKey] = useState<string>(() => getTrafficDayKey());
+
+  const loadTraffic = async () => {
+    setLoading(true);
+    setErrorMsg(null);
+    try {
+      const list = await fetchSiteTraffic(60);
+      setRows(list);
+    } catch {
+      setErrorMsg('No pudimos cargar las estadísticas de tráfico.');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    void loadTraffic();
+  }, []);
+
+  const summary = useMemo(() => {
+    const series30 = buildDailyTrafficSeries(rows, 30);
+    const series7 = series30.slice(-7);
+    const todayKey = getTrafficDayKey();
+    const today = series30.find((d) => d.dayKey === todayKey) ?? {
+      dayKey: todayKey,
+      visits: 0,
+      uniqueVisitors: 0,
+      signedInVisits: 0,
+      mobileVisits: 0,
+      desktopVisits: 0,
+    };
+    const yesterday = series30.length >= 2 ? series30[series30.length - 2] : null;
+
+    const sumVisits7 = series7.reduce((s, d) => s + d.visits, 0);
+    const sumUnique7 = series7.reduce((s, d) => s + d.uniqueVisitors, 0);
+    const sumVisits30 = series30.reduce((s, d) => s + d.visits, 0);
+    const sumUnique30 = series30.reduce((s, d) => s + d.uniqueVisitors, 0);
+    const sumMobile30 = series30.reduce((s, d) => s + d.mobileVisits, 0);
+    const sumDesktop30 = series30.reduce((s, d) => s + d.desktopVisits, 0);
+    const sumSignedIn30 = series30.reduce((s, d) => s + d.signedInVisits, 0);
+
+    const deviceTotal = sumMobile30 + sumDesktop30;
+    const mobilePct = deviceTotal > 0 ? Math.round((sumMobile30 / deviceTotal) * 100) : 0;
+    const desktopPct = deviceTotal > 0 ? 100 - mobilePct : 0;
+    const signedInPct = sumVisits30 > 0 ? Math.round((sumSignedIn30 / sumVisits30) * 100) : 0;
+
+    return {
+      today,
+      yesterday,
+      sumVisits7,
+      sumUnique7,
+      sumVisits30,
+      sumUnique30,
+      sumMobile30,
+      sumDesktop30,
+      sumSignedIn30,
+      mobilePct,
+      desktopPct,
+      signedInPct,
+    };
+  }, [rows]);
+
+  const chartSeries = useMemo(
+    () => buildDailyTrafficSeries(rows, rangeDays),
+    [rows, rangeDays],
+  );
+
+  const maxVisits = useMemo(
+    () => Math.max(1, ...chartSeries.map((d) => d.visits)),
+    [chartSeries],
+  );
+
+  const selectedDay =
+    chartSeries.find((d) => d.dayKey === selectedDayKey) ??
+    chartSeries[chartSeries.length - 1] ??
+    null;
+
+  const tableRows = useMemo(() => [...chartSeries].reverse(), [chartSeries]);
+
+  return (
+    <div className="flex flex-col gap-5">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h2 className="font-display text-lg font-bold text-[#F9F4E8] inline-flex items-center gap-2">
+            <Activity className="w-5 h-5 text-[#F4C96B]" />
+            <span>Tráfico de visitantes</span>
+          </h2>
+          <p className="text-xs text-[#B0B7CF] mt-0.5">
+            Visitas por sesión y visitantes únicos diarios registrados de forma anónima (sin datos personales).
+          </p>
+        </div>
+
+        <button
+          type="button"
+          onClick={() => void loadTraffic()}
+          disabled={loading}
+          className="min-h-[38px] px-3.5 rounded-lg bg-[#111526] hover:bg-[#191F36] border border-[#F4C96B]/20 text-xs font-semibold text-[#F4C96B] inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+        >
+          <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
+          <span>Actualizar</span>
+        </button>
+      </div>
+
+      {errorMsg && (
+        <p
+          role="alert"
+          className="p-3.5 rounded-xl bg-[#DC323C]/12 border border-[#DC323C]/40 text-xs text-[#FFB3B9]"
+        >
+          {errorMsg}
+        </p>
+      )}
+
+      {/* KPI Cards */}
+      <div className="grid grid-cols-2 lg:grid-cols-3 gap-3.5">
+        <div className="p-4 rounded-2xl bg-[#111526] border border-[#F4C96B]/20 flex flex-col gap-1">
+          <p className="text-[11px] text-[#B0B7CF]">Visitas hoy</p>
+          <p className="font-display text-2xl sm:text-3xl font-bold text-[#F4C96B] tabular-nums">
+            {formatCompactCount(summary.today.visits)}
+          </p>
+          <p className="text-[11px] text-[#8C94B0] tabular-nums">
+            Ayer: {summary.yesterday ? formatCompactCount(summary.yesterday.visits) : 0}
+          </p>
+        </div>
+
+        <div className="p-4 rounded-2xl bg-[#111526] border border-[#7DF3B4]/20 flex flex-col gap-1">
+          <p className="text-[11px] text-[#B0B7CF] inline-flex items-center gap-1">
+            <Users className="w-3.5 h-3.5 text-[#7DF3B4]" />
+            <span>Visitantes únicos hoy</span>
+          </p>
+          <p className="font-display text-2xl sm:text-3xl font-bold text-[#7DF3B4] tabular-nums">
+            {formatCompactCount(summary.today.uniqueVisitors)}
+          </p>
+          <p className="text-[11px] text-[#8C94B0] tabular-nums">
+            Ayer: {summary.yesterday ? formatCompactCount(summary.yesterday.uniqueVisitors) : 0}
+          </p>
+        </div>
+
+        <div className="p-4 rounded-2xl bg-[#111526] border border-white/10 flex flex-col gap-1">
+          <p className="text-[11px] text-[#B0B7CF]">Últimos 7 días</p>
+          <p className="font-display text-2xl sm:text-3xl font-bold text-[#F9F4E8] tabular-nums">
+            {formatCompactCount(summary.sumVisits7)}
+          </p>
+          <p className="text-[11px] text-[#8C94B0] tabular-nums">
+            {formatCompactCount(summary.sumUnique7)} únicos
+          </p>
+        </div>
+
+        <div className="p-4 rounded-2xl bg-[#111526] border border-white/10 flex flex-col gap-1">
+          <p className="text-[11px] text-[#B0B7CF]">Últimos 30 días</p>
+          <p className="font-display text-2xl sm:text-3xl font-bold text-[#F9F4E8] tabular-nums">
+            {formatCompactCount(summary.sumVisits30)}
+          </p>
+          <p className="text-[11px] text-[#8C94B0] tabular-nums">
+            {formatCompactCount(summary.sumUnique30)} únicos
+          </p>
+        </div>
+
+        <div className="p-4 rounded-2xl bg-[#111526] border border-white/10 flex flex-col gap-1">
+          <p className="text-[11px] text-[#B0B7CF] inline-flex items-center gap-1.5">
+            <Smartphone className="w-3.5 h-3.5 text-[#F4C96B]" />
+            <span>Móvil / Escritorio (30d)</span>
+          </p>
+          <p className="font-display text-2xl font-bold text-[#F9F4E8] tabular-nums">
+            {summary.mobilePct}%{' '}
+            <span className="text-sm font-sans font-medium text-[#8C94B0]">
+              / {summary.desktopPct}%
+            </span>
+          </p>
+          <p className="text-[11px] text-[#8C94B0] inline-flex items-center gap-1 tabular-nums">
+            <Monitor className="w-3 h-3" />
+            <span>
+              {summary.sumMobile30} móvil · {summary.sumDesktop30} PC
+            </span>
+          </p>
+        </div>
+
+        <div className="p-4 rounded-2xl bg-[#111526] border border-white/10 flex flex-col gap-1">
+          <p className="text-[11px] text-[#B0B7CF] inline-flex items-center gap-1">
+            <UserCheck className="w-3.5 h-3.5 text-[#F4C96B]" />
+            <span>Sesiones con cuenta (30d)</span>
+          </p>
+          <p className="font-display text-2xl sm:text-3xl font-bold text-[#F4C96B] tabular-nums">
+            {summary.signedInPct}%
+          </p>
+          <p className="text-[11px] text-[#8C94B0] tabular-nums">
+            {summary.sumSignedIn30} de {summary.sumVisits30} visitas
+          </p>
+        </div>
+      </div>
+
+      {/* Bar Chart */}
+      <section className="rounded-2xl bg-[#111526] border border-[#F4C96B]/16 p-5 flex flex-col gap-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h3 className="font-display text-base font-bold text-[#F9F4E8]">
+              Actividad diaria
+            </h3>
+            <div className="flex items-center gap-4 text-[11px] text-[#B0B7CF] mt-1">
+              <span className="inline-flex items-center gap-1.5">
+                <span className="w-2.5 h-2.5 rounded-sm bg-[#F4C96B]" /> Visitas
+              </span>
+              <span className="inline-flex items-center gap-1.5">
+                <span className="w-2.5 h-2.5 rounded-sm bg-[#7DF3B4]" /> Únicos
+              </span>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-1.5">
+            {([7, 14, 30] as RangeDays[]).map((days) => (
+              <button
+                key={days}
+                type="button"
+                onClick={() => setRangeDays(days)}
+                className={`min-h-[34px] px-3 rounded-lg text-xs font-semibold cursor-pointer transition-colors ${
+                  rangeDays === days
+                    ? 'bg-[#F4C96B] text-[#090B14]'
+                    : 'bg-[#090B14] text-[#B0B7CF] hover:text-white'
+                }`}
+              >
+                {days} días
+              </button>
+            ))}
+          </div>
+        </div>
+
+        {loading ? (
+          <div className="h-44 flex items-center justify-center text-xs text-[#B0B7CF]">
+            Cargando tráfico...
+          </div>
+        ) : (
+          <>
+            <div className="overflow-x-auto no-scrollbar pb-1">
+              <div
+                className="flex items-end gap-1.5 sm:gap-2 h-44 pt-4"
+                style={{ minWidth: rangeDays === 30 ? '540px' : '100%' }}
+              >
+                {chartSeries.map((day) => {
+                  const totalPct = day.visits > 0 ? Math.max(6, Math.round((day.visits / maxVisits) * 100)) : 2;
+                  const uniquePct =
+                    day.uniqueVisitors > 0
+                      ? Math.max(6, Math.round((day.uniqueVisitors / maxVisits) * 100))
+                      : 0;
+                  const isSelected = selectedDay?.dayKey === day.dayKey;
+
+                  return (
+                    <button
+                      key={day.dayKey}
+                      type="button"
+                      onClick={() => setSelectedDayKey(day.dayKey)}
+                      title={`${formatDayShort(day.dayKey)}: ${day.visits} visitas, ${day.uniqueVisitors} únicos`}
+                      className={`flex-1 h-full flex flex-col items-center justify-end gap-1.5 group cursor-pointer focus-visible:outline-none ${
+                        isSelected ? 'opacity-100' : 'opacity-85 hover:opacity-100'
+                      }`}
+                    >
+                      <div className="w-full flex-1 flex items-end justify-center gap-0.5 px-0.5">
+                        <span
+                          className={`w-1/2 max-w-[14px] rounded-t-sm transition-all ${
+                            day.visits > 0
+                              ? isSelected
+                                ? 'bg-[#FFE5A6]'
+                                : 'bg-[#F4C96B]/85 group-hover:bg-[#F4C96B]'
+                              : 'bg-white/10'
+                          }`}
+                          style={{ height: `${totalPct}%` }}
+                        />
+                        {uniquePct > 0 && (
+                          <span
+                            className={`w-1/2 max-w-[14px] rounded-t-sm transition-all ${
+                              isSelected
+                                ? 'bg-[#A7F3D0]'
+                                : 'bg-[#7DF3B4]/85 group-hover:bg-[#7DF3B4]'
+                            }`}
+                            style={{ height: `${uniquePct}%` }}
+                          />
+                        )}
+                      </div>
+                      <span
+                        className={`text-[10px] tabular-nums ${
+                          isSelected ? 'text-[#F4C96B] font-bold' : 'text-[#8C94B0]'
+                        }`}
+                      >
+                        {rangeDays === 30 && chartSeries.indexOf(day) % 3 !== 0 && !isSelected
+                          ? ''
+                          : formatDayCompact(day.dayKey)}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {selectedDay && (
+              <div className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl bg-[#090B14] border border-[#F4C96B]/14 text-xs">
+                <span className="font-semibold text-[#F9F4E8]">
+                  {formatDayShort(selectedDay.dayKey)}
+                </span>
+                <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[#D4DAEE] tabular-nums">
+                  <span>
+                    Visitas: <strong className="text-[#F4C96B]">{selectedDay.visits}</strong>
+                  </span>
+                  <span>
+                    Únicos: <strong className="text-[#7DF3B4]">{selectedDay.uniqueVisitors}</strong>
+                  </span>
+                  <span>
+                    Con cuenta: <strong>{selectedDay.signedInVisits}</strong>
+                  </span>
+                  <span>
+                    Móvil: <strong>{selectedDay.mobileVisits}</strong>
+                  </span>
+                  <span>
+                    PC: <strong>{selectedDay.desktopVisits}</strong>
+                  </span>
+                </div>
+              </div>
+            )}
+          </>
+        )}
+      </section>
+
+      {/* Daily breakdown table */}
+      <section className="rounded-2xl bg-[#111526] border border-[#F4C96B]/14 overflow-hidden">
+        <div className="px-5 py-3.5 border-b border-[#F4C96B]/10 flex items-center justify-between">
+          <h3 className="font-display text-sm font-bold text-[#F9F4E8]">
+            Desglose diario ({rangeDays} días)
+          </h3>
+          {summary.sumVisits30 === 0 && !loading && (
+            <span className="text-[11px] text-[#8C94B0]">
+              Las visitas comenzarán a aparecer al entrar lectores
+            </span>
+          )}
+        </div>
+
+        <div className="overflow-x-auto">
+          <table className="w-full text-xs text-left border-collapse">
+            <thead>
+              <tr className="border-b border-white/10 text-[11px] uppercase tracking-wider text-[#8C94B0]">
+                <th className="py-2.5 px-4 font-semibold">Fecha</th>
+                <th className="py-2.5 px-3 font-semibold text-right">Visitas</th>
+                <th className="py-2.5 px-3 font-semibold text-right">Únicos</th>
+                <th className="py-2.5 px-3 font-semibold text-right">Con cuenta</th>
+                <th className="py-2.5 px-3 font-semibold text-right">Móvil</th>
+                <th className="py-2.5 px-4 font-semibold text-right">PC</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-white/5 tabular-nums">
+              {tableRows.map((d) => (
+                <tr
+                  key={d.dayKey}
+                  className={d.visits > 0 ? 'hover:bg-white/[0.03]' : 'text-[#6D7590]'}
+                >
+                  <td className="py-2.5 px-4 font-medium whitespace-nowrap">
+                    {formatDayShort(d.dayKey)}
+                  </td>
+                  <td className="py-2.5 px-3 text-right font-semibold text-[#F4C96B]">
+                    {d.visits}
+                  </td>
+                  <td className="py-2.5 px-3 text-right text-[#7DF3B4]">
+                    {d.uniqueVisitors}
+                  </td>
+                  <td className="py-2.5 px-3 text-right">{d.signedInVisits}</td>
+                  <td className="py-2.5 px-3 text-right">{d.mobileVisits}</td>
+                  <td className="py-2.5 px-4 text-right">{d.desktopVisits}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </section>
+    </div>
+  );
+}

@@ -307,6 +307,21 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["boostId", "authorId", "authorName", "authorHandle", "comicId", "comicTitle", "amount", "durationDays", "concept", "requestDate", "status", "activatedAt", "expiresAtMs", "createdAt", "updatedAt"]
+    },
+    "DailyTrafficStat": {
+      "title": "DailyTrafficStat",
+      "description": "Aggregated daily visitor traffic metrics (NO PII) readable only by the superuser.",
+      "type": "object",
+      "properties": {
+        "dayKey": { "type": "string", "minLength": 10, "maxLength": 10, "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
+        "visits": { "type": "number" },
+        "uniqueVisitors": { "type": "number" },
+        "signedInVisits": { "type": "number" },
+        "mobileVisits": { "type": "number" },
+        "desktopVisits": { "type": "number" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["dayKey", "visits", "uniqueVisitors", "signedInVisits", "mobileVisits", "desktopVisits", "updatedAt"]
     }
   },
   "firestore": {
@@ -324,6 +339,7 @@
     "/boosts/{boostId}": { "schema": { "$ref": "#/entities/ComicBoost" }, "description": "Author work boost payment records ($5.00 USD for 30 days featured placement)." },
     "/comics/{comicId}": { "schema": { "$ref": "#/entities/Comic" }, "description": "Text stories and 9:16 ComicArt works." },
     "/comics/{comicId}/episodes/{episodeId}": { "schema": { "$ref": "#/entities/Episode" }, "description": "Episodes/chapters belonging to a work." },
-    "/comics/{comicId}/episodes/{episodeId}/panels/{panelId}": { "schema": { "$ref": "#/entities/ComicPanel" }, "description": "Ordered 9:16 JPG/PNG panel images for ComicArt episodes." }
+    "/comics/{comicId}/episodes/{episodeId}/panels/{panelId}": { "schema": { "$ref": "#/entities/ComicPanel" }, "description": "Ordered 9:16 JPG/PNG panel images for ComicArt episodes." },
+    "/siteTraffic/{dayKey}": { "schema": { "$ref": "#/entities/DailyTrafficStat" }, "description": "Daily aggregated visitor traffic counts (admin-only reads; bounded +1 increments)." }
   }
 }

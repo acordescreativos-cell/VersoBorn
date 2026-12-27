@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { signInWithPopup, signOut, type User } from 'firebase/auth';
 import {
+  Activity,
   AlertTriangle,
   ArrowLeft,
   Ban,
@@ -58,6 +59,7 @@ import {
 } from '../types';
 import { AdminBoostsTab } from './AdminBoostsTab';
 import { AdminRoyaltiesTab } from './AdminRoyaltiesTab';
+import { AdminTrafficTab } from './AdminTrafficTab';
 import { CoverArtwork } from './CoverArtwork';
 import { RichTextRenderer } from './RichTextRenderer';
 
@@ -67,7 +69,7 @@ interface AdminConsoleViewProps {
   onOpenReader: (comic: ComicWork) => void;
 }
 
-type AdminTab = 'overview' | 'rankings' | 'mature' | 'users' | 'royalties' | 'boosts' | 'notices';
+type AdminTab = 'overview' | 'traffic' | 'rankings' | 'mature' | 'users' | 'royalties' | 'boosts' | 'notices';
 type RankingSort = 'trending' | 'popular' | 'engaged' | 'recent';
 type ContentFilter = 'all' | 'featured' | 'published' | 'draft' | 'blocked' | 'mature' | 'text' | 'comicart';
 
@@ -595,6 +597,7 @@ export function AdminConsoleView({ user, onBack, onOpenReader }: AdminConsoleVie
             {(
               [
                 { id: 'overview', label: 'Resumen', icon: BarChart3 },
+                { id: 'traffic', label: 'Tráfico', icon: Activity },
                 { id: 'rankings', label: 'Rankings y obras', icon: Flame },
                 { id: 'mature', label: `Moderación +18 (${metrics.matureCount})`, icon: ShieldAlert },
                 { id: 'users', label: `Usuarios (${metrics.totalAuthors + metrics.totalReaders})`, icon: Users },
@@ -759,6 +762,9 @@ export function AdminConsoleView({ user, onBack, onOpenReader }: AdminConsoleVie
             </div>
           </div>
         )}
+
+        {/* === TAB 1B: VISITOR TRAFFIC === */}
+        {tab === 'traffic' && <AdminTrafficTab />}
 
         {/* === TAB 2 & 3: RANKINGS / ALL WORKS & +18 MODERATION === */}
         {(tab === 'rankings' || tab === 'mature') && (

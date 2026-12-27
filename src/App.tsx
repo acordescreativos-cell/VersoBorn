@@ -27,6 +27,7 @@ import { ComicReaderView } from './components/ComicReaderView';
 import { AdminConsoleView } from './components/AdminConsoleView';
 import { AtmosphereParticles } from './components/AtmosphereParticles';
 import { ADMIN_HASH_ROUTE, isSuperAdminEmail } from './utils/admin';
+import { recordSiteVisit } from './services/trafficService';
 
 function AppShell() {
   const [view, setView] = useState<AppView>('home');
@@ -49,6 +50,7 @@ function AppShell() {
   const pendingFollowRef = useRef<AuthorProfile | null>(null);
   const returnViewRef = useRef<AppView>('catalog');
   const toastTimerRef = useRef<number | null>(null);
+  const visitTrackedRef = useRef(false);
 
   const showToast = (msg: string) => {
     setToastMsg(msg);
@@ -154,6 +156,13 @@ function AppShell() {
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, (firebaseUser) => {
       setUser(firebaseUser);
+      if (!visitTrackedRef.current) {
+        visitTrackedRef.current = true;
+        const isOwnerAdmin = isSuperAdminEmail(firebaseUser?.email, firebaseUser?.emailVerified);
+        if (!isOwnerAdmin && window.location.hash !== ADMIN_HASH_ROUTE) {
+          void recordSiteVisit({ isSignedIn: Boolean(firebaseUser) });
+        }
+      }
       if (!firebaseUser) {
         setAuthorProfile(null);
         setCheckingAuthorProfile(false);

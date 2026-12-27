@@ -1007,7 +1007,7 @@ export function ComicReaderView({
   const renderPageContent = (page: ReaderPage) => {
     if (page.kind === 'cover') {
       return (
-        <div className="relative w-full h-full flex flex-col items-center justify-center bg-[#090B14] overflow-hidden select-none">
+        <div className="relative isolate w-full h-full flex flex-col items-center justify-center bg-[#090B14] overflow-hidden select-none">
           {comic.coverUrl && (
             <img
               src={comic.coverUrl}
@@ -1107,7 +1107,7 @@ export function ComicReaderView({
 
     if (page.kind === 'loading-episode') {
       return (
-        <div className="w-full h-full flex flex-col items-center justify-center bg-[#0D1020] px-6 text-center select-none">
+        <div className="relative isolate w-full h-full flex flex-col items-center justify-center bg-[#0D1020] px-6 text-center select-none">
           <BookOpen className="w-8 h-8 text-[#F4C96B] mb-3 animate-pulse" />
           <p className="font-display text-lg font-bold text-[#F9F4E8]">
             Capítulo {page.episodeNumber}
@@ -1119,7 +1119,7 @@ export function ComicReaderView({
 
     if (page.kind === 'panel') {
       return (
-        <div className="relative w-full h-full flex items-center justify-center bg-[#07080F] select-none overflow-hidden">
+        <div className="relative isolate w-full h-full flex items-center justify-center bg-[#07080F] select-none overflow-hidden">
           <img
             src={page.imageUrl}
             alt={`${comic.title} cap. ${page.episodeNumber}, panel ${page.panelNumber}`}
@@ -1151,7 +1151,7 @@ export function ComicReaderView({
 
     if (page.kind === 'text') {
       return (
-        <div className="relative w-full h-full bg-[radial-gradient(ellipse_at_top,#1B2138_0%,#111526_65%,#0C0F1C_100%)] flex flex-col justify-between px-6 sm:px-10 py-8 sm:py-10 select-none overflow-hidden">
+        <div className="relative isolate w-full h-full bg-[radial-gradient(ellipse_at_top,#1B2138_0%,#111526_65%,#0C0F1C_100%)] flex flex-col justify-between px-6 sm:px-10 py-8 sm:py-10 select-none overflow-hidden">
           <div
             className="pointer-events-none absolute inset-3 sm:inset-5 rounded-xl border border-[#F4C96B]/14"
             aria-hidden="true"
@@ -1185,7 +1185,7 @@ export function ComicReaderView({
 
     if (page.kind === 'note') {
       return (
-        <div className="relative w-full h-full bg-[radial-gradient(ellipse_at_top,#1B2138_0%,#111526_70%,#0C0F1C_100%)] flex flex-col items-center justify-center px-7 text-center select-none">
+        <div className="relative isolate w-full h-full bg-[radial-gradient(ellipse_at_top,#1B2138_0%,#111526_70%,#0C0F1C_100%)] flex flex-col items-center justify-center px-7 text-center select-none">
           <div className="max-w-md flex flex-col items-center gap-4">
             <span className="text-sm text-[#F4C96B]" aria-hidden="true">
               ✦
@@ -1203,7 +1203,7 @@ export function ComicReaderView({
     }
 
     return (
-      <div className="relative w-full h-full bg-[radial-gradient(ellipse_at_center,#171D33_0%,#090B14_80%)] flex flex-col items-center justify-center px-6 text-center select-none">
+      <div className="relative isolate w-full h-full bg-[radial-gradient(ellipse_at_center,#171D33_0%,#090B14_80%)] flex flex-col items-center justify-center px-6 text-center select-none">
         <div className="max-w-sm w-full flex flex-col items-center gap-4">
           <span className="text-lg text-[#F4C96B]" aria-hidden="true">
             ✦
@@ -1351,7 +1351,7 @@ export function ComicReaderView({
       {/* === Interactive 1:1 Finger/Mouse Paper-Curl Stage === */}
       <div
         ref={stageRef}
-        className="relative w-full h-full overflow-hidden touch-pan-y cursor-grab active:cursor-grabbing"
+        className="relative isolate z-0 w-full h-full overflow-hidden touch-pan-y cursor-grab active:cursor-grabbing"
         onPointerDown={handlePointerDown}
         onPointerMove={handlePointerMove}
         onPointerUp={finishDrag}
@@ -1359,7 +1359,15 @@ export function ComicReaderView({
       >
         {/* 1. Underlying page revealed smoothly as the top sheet peels away */}
         {underPage && (
-          <div className="absolute inset-0 w-full h-full overflow-hidden">
+          <div
+            className="absolute inset-0 z-0 isolate w-full h-full overflow-hidden bg-[#090B14]"
+            style={{
+              transform: 'translateZ(0)',
+              WebkitTransform: 'translateZ(0)',
+              backfaceVisibility: 'hidden',
+              WebkitBackfaceVisibility: 'hidden',
+            }}
+          >
             {renderPageContent(underPage)}
           </div>
         )}
@@ -1368,10 +1376,12 @@ export function ComicReaderView({
         {curlGeometry && curlGeometry.sinP > 0.01 && (
           <div
             aria-hidden="true"
-            className="pointer-events-none absolute inset-0"
+            className="pointer-events-none absolute inset-0 z-10"
             style={{
               clipPath: curlGeometry.shadowClip,
               WebkitClipPath: curlGeometry.shadowClip,
+              transform: 'translateZ(0)',
+              WebkitTransform: 'translateZ(0)',
               background: `linear-gradient(${curlGeometry.normalDeg.toFixed(1)}deg, rgba(0,0,0,${(0.56 * curlGeometry.sinP).toFixed(3)}) 0%, rgba(0,0,0,${(0.18 * curlGeometry.sinP).toFixed(3)}) 48%, rgba(0,0,0,0) 100%)`,
             }}
           />
@@ -1380,15 +1390,20 @@ export function ComicReaderView({
         {/* 3. Flat left portion of the front page (clipped right along the diagonal fold line!) */}
         {frontPage && (
           <div
-            className="absolute inset-0 w-full h-full overflow-hidden"
-            style={
-              curlGeometry
+            className="absolute inset-0 z-20 isolate w-full h-full overflow-hidden bg-[#090B14]"
+            style={{
+              transform: 'translateZ(0)',
+              WebkitTransform: 'translateZ(0)',
+              backfaceVisibility: 'hidden',
+              WebkitBackfaceVisibility: 'hidden',
+              ...(curlGeometry
                 ? {
                     clipPath: curlGeometry.frontClip,
                     WebkitClipPath: curlGeometry.frontClip,
+                    willChange: 'clip-path',
                   }
-                : undefined
-            }
+                : {}),
+            }}
           >
             {renderPageContent(frontPage)}
 
@@ -1396,7 +1411,7 @@ export function ComicReaderView({
             {curlGeometry && curlGeometry.sinP > 0.02 && (
               <div
                 aria-hidden="true"
-                className="pointer-events-none absolute inset-y-0"
+                className="pointer-events-none absolute inset-y-0 z-20"
                 style={{
                   left: `${curlGeometry.foldCenterX - curlGeometry.foldLineWidth * 1.4}px`,
                   width: `${curlGeometry.foldLineWidth * 1.5}px`,
@@ -1412,10 +1427,12 @@ export function ComicReaderView({
         {curlGeometry && curlGeometry.sinP > 0.02 && (
           <div
             aria-hidden="true"
-            className="pointer-events-none absolute inset-0"
+            className="pointer-events-none absolute inset-0 z-30"
             style={{
               clipPath: curlGeometry.flapShadowClip,
               WebkitClipPath: curlGeometry.flapShadowClip,
+              transform: 'translateZ(0)',
+              WebkitTransform: 'translateZ(0)',
               background: `linear-gradient(${curlGeometry.normalDeg.toFixed(1)}deg, rgba(0,0,0,0) 0%, rgba(0,0,0,${(0.36 * curlGeometry.sinP).toFixed(3)}) 100%)`,
             }}
           />
@@ -1425,10 +1442,15 @@ export function ComicReaderView({
         {curlGeometry && curlGeometry.sinP > 0.005 && (
           <div
             aria-hidden="true"
-            className="paper-curl-back-surface pointer-events-none absolute inset-0"
+            className="paper-curl-back-surface pointer-events-none absolute inset-0 z-40 isolate overflow-hidden"
             style={{
               clipPath: curlGeometry.backClip,
               WebkitClipPath: curlGeometry.backClip,
+              transform: 'translateZ(0)',
+              WebkitTransform: 'translateZ(0)',
+              willChange: 'clip-path',
+              backfaceVisibility: 'hidden',
+              WebkitBackfaceVisibility: 'hidden',
             }}
           >
             {/* Cylindrical paper curve lighting aligned 1:1 with the diagonal fold flap */}
@@ -1439,7 +1461,7 @@ export function ComicReaderView({
                 width: `${curlGeometry.flapWidth + 2}px`,
                 transform: `skewX(${curlGeometry.skewDeg}deg)`,
                 background:
-                  'linear-gradient(90deg, rgba(220,214,202,0.9) 0%, rgba(255,255,255,0.96) 14%, rgba(246,242,233,0.45) 52%, rgba(196,188,172,0.55) 84%, rgba(105,95,80,0.48) 100%)',
+                  'linear-gradient(90deg, #DCD6CA 0%, #FFFFFF 14%, #F6F2E9 52%, #C4BCAC 84%, #8E8371 100%)',
                 boxShadow: 'inset 2px 0 3px rgba(255,255,255,0.9)',
               }}
             />
@@ -1473,7 +1495,7 @@ export function ComicReaderView({
       {resumeBanner && !showSwipeHint && (
         <div
           data-reader-control="true"
-          className="fixed bottom-20 left-1/2 -translate-x-1/2 z-40 max-w-[92vw] px-4 py-2.5 rounded-2xl bg-[#111526]/95 border border-[#F4C96B]/40 shadow-2xl backdrop-blur-md flex items-center gap-3 animate-fade-in"
+          className="fixed bottom-20 left-1/2 -translate-x-1/2 z-[55] max-w-[92vw] px-4 py-2.5 rounded-2xl bg-[#111526]/95 border border-[#F4C96B]/40 shadow-2xl backdrop-blur-md flex items-center gap-3 animate-fade-in"
           role="status"
           aria-live="polite"
         >
@@ -1506,7 +1528,7 @@ export function ComicReaderView({
       {/* === Single-Tap Floating HUD Controls (strictly contained, zero horizontal overflow) === */}
       <div
         data-reader-control="true"
-        className={`pointer-events-none fixed inset-0 z-30 w-full max-w-[100vw] overflow-hidden flex flex-col justify-between transition-opacity duration-200 ${
+        className={`pointer-events-none fixed inset-0 z-50 w-full max-w-[100vw] overflow-hidden flex flex-col justify-between transition-opacity duration-200 ${
           showHud ? 'opacity-100' : 'opacity-0'
         }`}
         aria-hidden={!showHud}
@@ -1718,7 +1740,7 @@ export function ComicReaderView({
       {showShareSheet && (
         <div
           data-reader-control="true"
-          className="fixed inset-x-0 bottom-24 z-50 px-4 flex justify-center"
+          className="fixed inset-x-0 bottom-24 z-[60] px-4 flex justify-center"
         >
           <div className="w-full max-w-sm rounded-2xl bg-[#111526]/95 backdrop-blur-md border border-[#F4C96B]/25 p-4 shadow-2xl flex flex-col gap-3">
             <div className="flex items-center justify-between">
@@ -1744,7 +1766,7 @@ export function ComicReaderView({
       {showChaptersSheet && (
         <div
           data-reader-control="true"
-          className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4"
+          className="fixed inset-0 z-[60] bg-black/70 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4"
           onClick={() => setShowChaptersSheet(false)}
         >
           <div
