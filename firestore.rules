@@ -299,6 +299,61 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidBugReport(data, reportId) {
+      return data.keys().hasAll([
+          'reportId',
+          'screen',
+          'category',
+          'message',
+          'contactEmail',
+          'reporterId',
+          'reporterName',
+          'reporterRole',
+          'deviceInfo',
+          'status',
+          'adminNotes',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'reportId',
+          'screen',
+          'category',
+          'message',
+          'contactEmail',
+          'reporterId',
+          'reporterName',
+          'reporterRole',
+          'deviceInfo',
+          'status',
+          'adminNotes',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.reportId == reportId
+        && isValidId(data.reportId)
+        && data.screen in ['bienvenida', 'catalogo', 'perfil_lector', 'perfil_autor']
+        && data.category in [
+          'Carga / conexión',
+          'Lectura / páginas',
+          'Cuenta / registro',
+          'Pagos / impulsos',
+          'Diseño en celular',
+          'Otro'
+        ]
+        && data.message is string && data.message.size() >= 10 && data.message.size() <= 1500
+        && data.contactEmail is string && data.contactEmail.size() <= 160
+        && data.reporterId is string && data.reporterId.size() <= 128
+        && (data.reporterId == '' || (isSignedIn() && data.reporterId == request.auth.uid))
+        && data.reporterName is string && data.reporterName.size() <= 80
+        && data.reporterRole in ['invitado', 'lector', 'autor']
+        && data.deviceInfo is string && data.deviceInfo.size() <= 240
+        && data.status in ['pendiente', 'en_revision', 'resuelto', 'descartado']
+        && data.adminNotes is string && data.adminNotes.size() <= 1000
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
     function isValidReader(data, readerId) {
       return data.keys().hasAll(['readerId', 'displayName', 'handle', 'bio', 'avatarUrl', 'createdAt', 'updatedAt'])
         && data.keys().hasOnly(['readerId', 'displayName', 'handle', 'bio', 'avatarUrl', 'createdAt', 'updatedAt'])
@@ -1230,6 +1285,29 @@ service cloud.firestore {
             && incoming().updatedAt == request.time
           )
         );
+    }
+
+    // === Platform Bug Reports (Public Create / Superuser Read & Follow-up) ===
+    match /bugReports/{reportId} {
+      allow get, list, delete: if isSuperAdmin();
+
+      allow create: if isValidId(reportId)
+        && isValidBugReport(incoming(), reportId)
+        && incoming().status == 'pendiente'
+        && incoming().adminNotes == ''
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isSuperAdmin()
+        && isValidId(reportId)
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'status',
+          'adminNotes',
+          'updatedAt'
+        ])
+        && incoming().status in ['pendiente', 'en_revision', 'resuelto', 'descartado']
+        && incoming().adminNotes is string && incoming().adminNotes.size() <= 1000
+        && incoming().updatedAt == request.time;
     }
 
     // === Comic Works & Text Stories ===

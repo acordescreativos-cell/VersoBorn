@@ -398,7 +398,7 @@ export function HomeShowcaseSlide({
       </div>
 
       {/* Bottom foot (pie) — concise onboarding message + TWO required mobile CTAs */}
-      <footer className="relative z-20 px-4 pb-safe pt-6 sm:px-8 lg:px-12">
+      <footer className="relative z-20 px-4 pb-[calc(3.75rem+env(safe-area-inset-bottom))] lg:pb-safe pt-6 sm:px-8 lg:px-12">
         <div className="lg:hidden flex flex-col gap-3.5 max-w-md mx-auto">
           <div className="flex flex-col gap-1.5 text-left">
             <div className="flex items-center gap-2 text-xs text-[#F4C96B] tabular-nums">

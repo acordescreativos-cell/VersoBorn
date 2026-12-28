@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { onAuthStateChanged, type User } from 'firebase/auth';
 import { doc, getDoc } from 'firebase/firestore';
+import { MessageSquareWarning } from 'lucide-react';
 import { auth, db } from './firebase';
 import {
   addFavoriteComic,
@@ -15,7 +16,7 @@ import {
   saveReaderProfile,
   unfollowAuthor,
 } from './services/comicService';
-import { LIMITS, type AppView, type AuthorProfile, type ComicWork, type ReaderProfile, type ReadingProgress } from './types';
+import { LIMITS, type AppView, type AuthorProfile, type BugReportScreen, type ComicWork, type ReaderProfile, type ReadingProgress } from './types';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { HomeShowcaseSlide } from './components/HomeShowcaseSlide';
 import { CatalogView } from './components/CatalogView';
@@ -25,6 +26,7 @@ import { AuthorRegisterView } from './components/AuthorRegisterView';
 import { AuthorStudioView } from './components/AuthorStudioView';
 import { ComicReaderView } from './components/ComicReaderView';
 import { AdminConsoleView } from './components/AdminConsoleView';
+import { BugReportModal } from './components/BugReportModal';
 import { AtmosphereParticles } from './components/AtmosphereParticles';
 import { ADMIN_HASH_ROUTE, isSuperAdminEmail } from './utils/admin';
 import {
@@ -50,6 +52,7 @@ function AppShell() {
   const [pendingFollowAuthor, setPendingFollowAuthor] = useState<AuthorProfile | null>(null);
   const [readerProfileReturnView, setReaderProfileReturnView] = useState<AppView>('catalog');
   const [toastMsg, setToastMsg] = useState<string | null>(null);
+  const [bugReportScreen, setBugReportScreen] = useState<BugReportScreen | null>(null);
 
   const pendingFavoriteRef = useRef<ComicWork | null>(null);
   const pendingFollowRef = useRef<AuthorProfile | null>(null);
@@ -567,6 +570,38 @@ function AppShell() {
               [progress.comicId]: progress,
             }));
           }}
+        />
+      )}
+      {view !== 'reader' && view !== 'admin' && (
+        <button
+          type="button"
+          onClick={() => {
+            const screen: BugReportScreen =
+              view === 'catalog'
+                ? 'catalogo'
+                : view === 'reader-profile'
+                  ? 'perfil_lector'
+                  : view === 'studio' || view === 'register'
+                    ? 'perfil_autor'
+                    : 'bienvenida';
+            setBugReportScreen(screen);
+          }}
+          aria-label="Reportar falla"
+          title="Reportar falla"
+          className="fixed right-3 bottom-[max(0.75rem,env(safe-area-inset-bottom))] sm:right-5 sm:bottom-5 z-[45] h-11 w-11 rounded-full bg-[#111526]/90 border border-[#F4C96B]/30 backdrop-blur-md text-[#F4C96B] hover:text-[#FF7B85] hover:border-[#DC323C]/55 hover:bg-[#191F36] shadow-lg shadow-black/45 flex items-center justify-center transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#F4C96B]"
+        >
+          <MessageSquareWarning className="w-5 h-5" />
+        </button>
+      )}
+      {bugReportScreen !== null && (
+        <BugReportModal
+          isOpen={true}
+          screen={bugReportScreen}
+          user={user}
+          authorProfile={authorProfile}
+          readerProfile={readerProfile}
+          onClose={() => setBugReportScreen(null)}
+          onSubmitted={() => showToast('Reporte enviado. ¡Gracias por ayudarnos a mejorar!')}
         />
       )}
       {toastMsg && (

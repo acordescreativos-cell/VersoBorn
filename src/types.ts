@@ -331,6 +331,39 @@ export interface DailyTrafficStat {
   updatedAt?: unknown;
 }
 
+export type BugReportStatus = 'pendiente' | 'en_revision' | 'resuelto' | 'descartado';
+
+export type BugReportScreen = 'bienvenida' | 'catalogo' | 'perfil_lector' | 'perfil_autor';
+
+export type BugReportReporterRole = 'invitado' | 'lector' | 'autor';
+
+export const BUG_REPORT_CATEGORIES = [
+  'Carga / conexión',
+  'Lectura / páginas',
+  'Cuenta / registro',
+  'Pagos / impulsos',
+  'Diseño en celular',
+  'Otro',
+] as const;
+
+export type BugReportCategory = (typeof BUG_REPORT_CATEGORIES)[number];
+
+export interface BugReport {
+  reportId: string;
+  screen: BugReportScreen;
+  category: BugReportCategory;
+  message: string;
+  contactEmail: string;
+  reporterId: string;
+  reporterName: string;
+  reporterRole: BugReportReporterRole;
+  deviceInfo: string;
+  status: BugReportStatus;
+  adminNotes: string;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
 export interface ShowcaseSlide {
   id: string;
   title: string;
@@ -394,6 +427,11 @@ export const LIMITS = {
   accountHolderMax: 100,
   accountNumberMax: 60,
   bankNotesMax: 240,
+  bugMessageMin: 10,
+  bugMessageMax: 1500,
+  bugContactMax: 160,
+  bugDeviceMax: 240,
+  bugAdminNotesMax: 1000,
 } as const;
 
 export const ID_PATTERN = /^[a-zA-Z0-9_-]+$/;

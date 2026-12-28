@@ -337,6 +337,27 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["dayKey", "visits", "uniqueVisitors", "signedInVisits", "mobileVisits", "desktopVisits", "updatedAt"]
+    },
+    "BugReport": {
+      "title": "BugReport",
+      "description": "Platform bug report submitted by anonymous visitors, readers, or authors; readable and manageable only by the superuser.",
+      "type": "object",
+      "properties": {
+        "reportId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "screen": { "type": "string", "enum": ["bienvenida", "catalogo", "perfil_lector", "perfil_autor"] },
+        "category": { "type": "string", "enum": ["Carga / conexión", "Lectura / páginas", "Cuenta / registro", "Pagos / impulsos", "Diseño en celular", "Otro"] },
+        "message": { "type": "string", "minLength": 10, "maxLength": 1500 },
+        "contactEmail": { "type": "string", "minLength": 0, "maxLength": 160 },
+        "reporterId": { "type": "string", "minLength": 0, "maxLength": 128 },
+        "reporterName": { "type": "string", "minLength": 0, "maxLength": 80 },
+        "reporterRole": { "type": "string", "enum": ["invitado", "lector", "autor"] },
+        "deviceInfo": { "type": "string", "minLength": 0, "maxLength": 240 },
+        "status": { "type": "string", "enum": ["pendiente", "en_revision", "resuelto", "descartado"] },
+        "adminNotes": { "type": "string", "minLength": 0, "maxLength": 1000 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["reportId", "screen", "category", "message", "contactEmail", "reporterId", "reporterName", "reporterRole", "deviceInfo", "status", "adminNotes", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -355,6 +376,7 @@
     "/comics/{comicId}": { "schema": { "$ref": "#/entities/Comic" }, "description": "Text stories and 9:16 ComicArt works." },
     "/comics/{comicId}/episodes/{episodeId}": { "schema": { "$ref": "#/entities/Episode" }, "description": "Episodes/chapters belonging to a work." },
     "/comics/{comicId}/episodes/{episodeId}/panels/{panelId}": { "schema": { "$ref": "#/entities/ComicPanel" }, "description": "Ordered 9:16 JPG/PNG panel images for ComicArt episodes." },
-    "/siteTraffic/{dayKey}": { "schema": { "$ref": "#/entities/DailyTrafficStat" }, "description": "Daily aggregated visitor traffic counts (admin-only reads; bounded +1 increments)." }
+    "/siteTraffic/{dayKey}": { "schema": { "$ref": "#/entities/DailyTrafficStat" }, "description": "Daily aggregated visitor traffic counts (admin-only reads; bounded +1 increments)." },
+    "/bugReports/{reportId}": { "schema": { "$ref": "#/entities/BugReport" }, "description": "Platform bug reports (anyone can create with strict validation; only superuser can read/update/delete)." }
   }
 }

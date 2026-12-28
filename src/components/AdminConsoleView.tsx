@@ -7,6 +7,7 @@ import {
   Ban,
   BarChart3,
   BellRing,
+  Bug,
   CheckCircle2,
   Coins,
   Eye,
@@ -58,6 +59,7 @@ import {
   type ModerationSeverity,
 } from '../types';
 import { AdminBoostsTab } from './AdminBoostsTab';
+import { AdminBugReportsTab } from './AdminBugReportsTab';
 import { AdminRoyaltiesTab } from './AdminRoyaltiesTab';
 import { AdminTrafficTab } from './AdminTrafficTab';
 import { CoverArtwork } from './CoverArtwork';
@@ -69,7 +71,7 @@ interface AdminConsoleViewProps {
   onOpenReader: (comic: ComicWork) => void;
 }
 
-type AdminTab = 'overview' | 'traffic' | 'rankings' | 'mature' | 'users' | 'royalties' | 'boosts' | 'notices';
+type AdminTab = 'overview' | 'traffic' | 'rankings' | 'mature' | 'users' | 'royalties' | 'boosts' | 'notices' | 'reports';
 type RankingSort = 'trending' | 'popular' | 'engaged' | 'recent';
 type ContentFilter = 'all' | 'featured' | 'published' | 'draft' | 'blocked' | 'mature' | 'text' | 'comicart';
 
@@ -123,6 +125,7 @@ export function AdminConsoleView({ user, onBack, onOpenReader }: AdminConsoleVie
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
+  const [pendingReportsCount, setPendingReportsCount] = useState<number | null>(null);
 
   const [snapshot, setSnapshot] = useState<AdminSnapshotData>({
     authors: [],
@@ -604,6 +607,14 @@ export function AdminConsoleView({ user, onBack, onOpenReader }: AdminConsoleVie
                 { id: 'royalties', label: 'Distribución de regalías', icon: Coins },
                 { id: 'boosts', label: 'Impulsos ($5)', icon: Rocket },
                 { id: 'notices', label: `Avisos (${metrics.totalNotices})`, icon: BellRing },
+                {
+                  id: 'reports',
+                  label:
+                    pendingReportsCount !== null && pendingReportsCount > 0
+                      ? `Reportes (${pendingReportsCount})`
+                      : 'Reportes',
+                  icon: Bug,
+                },
               ] as const
             ).map(({ id, label, icon: Icon }) => {
               const active = tab === id;
@@ -1151,6 +1162,14 @@ export function AdminConsoleView({ user, onBack, onOpenReader }: AdminConsoleVie
                 ),
               }));
             }}
+          />
+        )}
+
+        {/* === TAB 5C: BUG REPORTS === */}
+        {tab === 'reports' && (
+          <AdminBugReportsTab
+            onToast={showNoticeToast}
+            onPendingCountChange={setPendingReportsCount}
           />
         )}
 
