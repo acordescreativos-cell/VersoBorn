@@ -8,6 +8,7 @@ interface CoverArtworkProps {
   author?: string;
   genre?: string;
   className?: string;
+  eager?: boolean;
 }
 
 const FALLBACK_GRADIENTS: Record<string, string> = {
@@ -28,6 +29,7 @@ export function CoverArtwork({
   author,
   genre = 'Otro',
   className = '',
+  eager = false,
 }: CoverArtworkProps) {
   const [failed, setFailed] = useState(false);
 
@@ -59,6 +61,9 @@ export function CoverArtwork({
     <img
       src={src}
       alt={alt}
+      loading={eager ? 'eager' : 'lazy'}
+      decoding="async"
+      fetchPriority={eager ? 'high' : 'auto'}
       referrerPolicy="no-referrer"
       onError={() => setFailed(true)}
       className={`object-cover w-full h-full ${className}`}

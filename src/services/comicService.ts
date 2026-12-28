@@ -4,6 +4,7 @@ import {
   doc,
   getDoc,
   getDocs,
+  getDocsFromServer,
   increment,
   limit,
   orderBy,
@@ -15,6 +16,11 @@ import {
   writeBatch,
 } from 'firebase/firestore';
 import { db, handleFirestoreError, OperationType } from '../firebase';
+import {
+  fetchComicEpisodesRest,
+  fetchEpisodePanelsRest,
+  fetchPublishedComicsRest,
+} from './firestoreRestFallback';
 import { normalizeTag } from '../utils/discoveryAlgorithm';
 import {
   DATA_IMAGE_PATTERN,
@@ -761,20 +767,50 @@ export async function fetchPublishedComicsByAuthor(authorId: string): Promise<Co
   }
 }
 
+// === Mobile-resilient query timeout helper ===
+const SDK_PUBLIC_READ_TIMEOUT_MS = 4500;
+
+function withTimeout<T>(promise: Promise<T>, timeoutMs: number): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = globalThis.setTimeout(() => {
+      reject(new Error(`Firestore read timeout after ${timeoutMs}ms`));
+    }, timeoutMs);
+    promise.then(
+      (value) => {
+        globalThis.clearTimeout(timer);
+        resolve(value);
+      },
+      (err) => {
+        globalThis.clearTimeout(timer);
+        reject(err);
+      },
+    );
+  });
+}
+
 // === Comics & Text Stories ===
-export async function fetchPublishedComics(maxItems = 50): Promise<ComicWork[]> {
+export async function fetchPublishedComics(maxItems = 30): Promise<ComicWork[]> {
   const path = 'comics';
+  const q = query(collection(db, path), where('status', '==', 'published'), limit(maxItems));
+
   try {
-    const q = query(collection(db, path), where('status', '==', 'published'), limit(maxItems));
-    const snap = await getDocs(q);
+    const snap = await withTimeout(getDocsFromServer(q), SDK_PUBLIC_READ_TIMEOUT_MS);
+    if (snap.empty && snap.metadata.fromCache) {
+      throw new Error('Empty snapshot from cache');
+    }
     const items = snap.docs.map((d) => d.data() as ComicWork);
     return items.sort((a, b) => {
       const aSec = (a.createdAt as { seconds?: number } | undefined)?.seconds ?? 0;
       const bSec = (b.createdAt as { seconds?: number } | undefined)?.seconds ?? 0;
       return bSec - aSec;
     });
-  } catch (error) {
-    handleFirestoreError(error, OperationType.LIST, path);
+  } catch (sdkError) {
+    console.warn('SDK catálogo lento o no disponible en móvil; usando respaldo REST:', sdkError);
+    try {
+      return await fetchPublishedComicsRest(maxItems);
+    } catch (restError) {
+      handleFirestoreError(restError, OperationType.LIST, path);
+    }
   }
 }
 
@@ -918,16 +954,24 @@ export async function removeComic(comicId: string): Promise<void> {
 
 export async function fetchComicEpisodes(comicId: string): Promise<ComicEpisode[]> {
   const path = `comics/${comicId}/episodes`;
+  const q = query(
+    collection(db, 'comics', comicId, 'episodes'),
+    orderBy('number', 'asc'),
+    limit(50),
+  );
   try {
-    const q = query(
-      collection(db, 'comics', comicId, 'episodes'),
-      orderBy('number', 'asc'),
-      limit(50),
-    );
-    const snap = await getDocs(q);
+    const snap = await withTimeout(getDocsFromServer(q), SDK_PUBLIC_READ_TIMEOUT_MS);
+    if (snap.empty && snap.metadata.fromCache) {
+      throw new Error('Empty episodes snapshot from cache');
+    }
     return snap.docs.map((d) => d.data() as ComicEpisode);
-  } catch (error) {
-    handleFirestoreError(error, OperationType.LIST, path);
+  } catch (sdkError) {
+    console.warn('SDK episodios lento o no disponible; usando respaldo REST:', sdkError);
+    try {
+      return await fetchComicEpisodesRest(comicId);
+    } catch (restError) {
+      handleFirestoreError(restError, OperationType.LIST, path);
+    }
   }
 }
 
@@ -936,16 +980,24 @@ export async function fetchEpisodePanels(
   episodeId: string,
 ): Promise<ComicPanel[]> {
   const path = `comics/${comicId}/episodes/${episodeId}/panels`;
+  const q = query(
+    collection(db, 'comics', comicId, 'episodes', episodeId, 'panels'),
+    orderBy('order', 'asc'),
+    limit(LIMITS.maxPanelsPerEpisode),
+  );
   try {
-    const q = query(
-      collection(db, 'comics', comicId, 'episodes', episodeId, 'panels'),
-      orderBy('order', 'asc'),
-      limit(LIMITS.maxPanelsPerEpisode),
-    );
-    const snap = await getDocs(q);
+    const snap = await withTimeout(getDocsFromServer(q), SDK_PUBLIC_READ_TIMEOUT_MS);
+    if (snap.empty && snap.metadata.fromCache) {
+      throw new Error('Empty panels snapshot from cache');
+    }
     return snap.docs.map((d) => d.data() as ComicPanel);
-  } catch (error) {
-    handleFirestoreError(error, OperationType.LIST, path);
+  } catch (sdkError) {
+    console.warn('SDK paneles lento o no disponible; usando respaldo REST:', sdkError);
+    try {
+      return await fetchEpisodePanelsRest(comicId, episodeId, LIMITS.maxPanelsPerEpisode);
+    } catch (restError) {
+      handleFirestoreError(restError, OperationType.LIST, path);
+    }
   }
 }
 

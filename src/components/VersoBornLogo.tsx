@@ -1,23 +1,35 @@
+import { useState } from 'react';
+
 interface VersoBornLogoProps {
   size?: 'sm' | 'md' | 'lg';
   showWordmark?: boolean;
   className?: string;
 }
 
-export const VERSOBORN_ICON_URL = '/assets/aistudio/Gemini_Generated_Image__3__1ebcb248.jpeg';
+export const VERSOBORN_ICON_URL = '/assets/optimized/vb-icon.jpg';
 
 export function VersoBornLogoMark({ className = 'w-8 h-8' }: { className?: string }) {
+  const [imgFailed, setImgFailed] = useState(false);
+
   return (
     <span
-      className={`inline-flex items-center justify-center rounded-[22%] overflow-hidden bg-[#0E1016] shrink-0 ${className}`}
+      className={`inline-flex items-center justify-center rounded-[22%] overflow-hidden bg-gradient-to-br from-[#1B1F36] via-[#101322] to-[#0A0C16] border border-[#F4C96B]/30 shrink-0 ${className}`}
       aria-hidden="true"
     >
-      <img
-        src={VERSOBORN_ICON_URL}
-        alt=""
-        draggable={false}
-        className="w-full h-full object-cover scale-[1.30] pointer-events-none select-none"
-      />
+      {imgFailed ? (
+        <span className="font-display font-bold tracking-wider text-[#F4C96B] text-[38%] leading-none select-none">
+          VB
+        </span>
+      ) : (
+        <img
+          src={VERSOBORN_ICON_URL}
+          alt=""
+          decoding="async"
+          draggable={false}
+          onError={() => setImgFailed(true)}
+          className="w-full h-full object-cover scale-[1.30] pointer-events-none select-none"
+        />
+      )}
     </span>
   );
 }

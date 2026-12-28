@@ -64,7 +64,7 @@ export function CatalogView({
     setLoading(true);
     setErrorMsg(null);
     try {
-      const data = await fetchPublishedComics(50);
+      const data = await fetchPublishedComics(30);
       setComics(data);
     } catch {
       setErrorMsg('No pudimos cargar el catálogo en este momento.');

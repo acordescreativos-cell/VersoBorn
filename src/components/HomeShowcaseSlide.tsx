@@ -57,6 +57,8 @@ function FeaturedCoversGallery({
             <img
               src={accent.src}
               alt={accent.title}
+              loading="lazy"
+              decoding="async"
               className="w-full h-full object-cover"
             />
           </div>
@@ -69,7 +71,13 @@ function FeaturedCoversGallery({
               compact ? 'w-[116px] sm:w-[132px]' : 'w-[160px] xl:w-[180px]'
             }`}
           >
-            <img src={left.src} alt={left.title} className="w-full h-full object-cover" />
+            <img
+              src={left.src}
+              alt={left.title}
+              loading="lazy"
+              decoding="async"
+              className="w-full h-full object-cover"
+            />
           </div>
         )}
 
@@ -80,7 +88,13 @@ function FeaturedCoversGallery({
               compact ? 'w-[116px] sm:w-[132px]' : 'w-[160px] xl:w-[180px]'
             }`}
           >
-            <img src={right.src} alt={right.title} className="w-full h-full object-cover" />
+            <img
+              src={right.src}
+              alt={right.title}
+              loading="lazy"
+              decoding="async"
+              className="w-full h-full object-cover"
+            />
           </div>
         )}
 
@@ -91,7 +105,13 @@ function FeaturedCoversGallery({
               compact ? 'w-[150px] sm:w-[172px]' : 'w-[210px] xl:w-[235px]'
             }`}
           >
-            <img src={center.src} alt={center.title} className="w-full h-full object-cover" />
+            <img
+              src={center.src}
+              alt={center.title}
+              loading="lazy"
+              decoding="async"
+              className="w-full h-full object-cover"
+            />
           </div>
         )}
       </div>
@@ -195,6 +215,7 @@ export function HomeShowcaseSlide({
                 title={slide.title}
                 author={slide.author}
                 genre={slide.genre}
+                eager={idx === activeIndex}
                 className={`object-cover object-center ${
                   isSlideGallery
                     ? 'scale-110 blur-2xl opacity-35'
@@ -316,6 +337,7 @@ export function HomeShowcaseSlide({
                   title={activeSlide.title}
                   author={activeSlide.author}
                   genre={activeSlide.genre}
+                  eager
                   className="object-cover"
                 />
               </div>
