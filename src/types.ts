@@ -294,6 +294,18 @@ export interface DraftPanelItem {
   isNearNineBySixteen?: boolean;
 }
 
+export type TrafficSourceKey =
+  | 'sourceFacebook'
+  | 'sourceInstagram'
+  | 'sourceTiktok'
+  | 'sourceWhatsapp'
+  | 'sourceYoutube'
+  | 'sourceX'
+  | 'sourceTelegram'
+  | 'sourceGoogle'
+  | 'sourceDirect'
+  | 'sourceOther';
+
 export interface DailyTrafficStat {
   dayKey: string;
   visits: number;
@@ -306,6 +318,16 @@ export interface DailyTrafficStat {
   catalogVisits?: number;
   workOpens?: number;
   chapterReads?: number;
+  sourceFacebook?: number;
+  sourceInstagram?: number;
+  sourceTiktok?: number;
+  sourceWhatsapp?: number;
+  sourceYoutube?: number;
+  sourceX?: number;
+  sourceTelegram?: number;
+  sourceGoogle?: number;
+  sourceDirect?: number;
+  sourceOther?: number;
   updatedAt?: unknown;
 }
 

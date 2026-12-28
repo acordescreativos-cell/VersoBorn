@@ -324,6 +324,16 @@
         "catalogVisits": { "type": "number", "description": "Sessions entering the public catalog." },
         "workOpens": { "type": "number", "description": "Work cover opens by real visitors (deduped per work per session)." },
         "chapterReads": { "type": "number", "description": "Chapter reads triggered after turning past the cover (deduped per episode per session)." },
+        "sourceFacebook": { "type": "number", "description": "Real visits originating from Facebook (UTM, fbclid, in-app browser, or referrer)." },
+        "sourceInstagram": { "type": "number", "description": "Real visits originating from Instagram (UTM, igshid, in-app browser, or referrer)." },
+        "sourceTiktok": { "type": "number", "description": "Real visits originating from TikTok (UTM, ttclid, in-app browser, or referrer)." },
+        "sourceWhatsapp": { "type": "number", "description": "Real visits originating from WhatsApp (UTM or referrer)." },
+        "sourceYoutube": { "type": "number", "description": "Real visits originating from YouTube (UTM or referrer)." },
+        "sourceX": { "type": "number", "description": "Real visits originating from X / Twitter (UTM, in-app browser, or referrer)." },
+        "sourceTelegram": { "type": "number", "description": "Real visits originating from Telegram (UTM or referrer)." },
+        "sourceGoogle": { "type": "number", "description": "Real visits originating from Google (UTM, gclid, or referrer)." },
+        "sourceDirect": { "type": "number", "description": "Real visits with no external referrer or source tag." },
+        "sourceOther": { "type": "number", "description": "Real visits from any other external platform or website." },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["dayKey", "visits", "uniqueVisitors", "signedInVisits", "mobileVisits", "desktopVisits", "updatedAt"]

@@ -7,6 +7,8 @@ import {
   Copy,
   EyeOff,
   Filter,
+  Globe2,
+  Link2,
   Monitor,
   RefreshCw,
   ShieldCheck,
@@ -21,6 +23,7 @@ import {
   isOwnTrafficExcluded,
   reclassifyVisitsAsInternal,
   setOwnTrafficExcluded,
+  TRAFFIC_SOURCE_META,
 } from '../services/trafficService';
 import type { DailyTrafficStat } from '../types';
 import { formatCompactCount } from '../utils/discoveryAlgorithm';
@@ -42,6 +45,17 @@ function formatDayCompact(dayKey: string): string {
   return `${d}/${m}`;
 }
 
+function getTopSourceForDay(day: DailyTrafficStat): { label: string; count: number; textColor: string } | null {
+  let best: { label: string; count: number; textColor: string } | null = null;
+  for (const meta of TRAFFIC_SOURCE_META) {
+    const count = day[meta.key] ?? 0;
+    if (count > 0 && (!best || count > best.count)) {
+      best = { label: meta.label, count, textColor: meta.textColor };
+    }
+  }
+  return best;
+}
+
 export function AdminTrafficTab() {
   const [rows, setRows] = useState<DailyTrafficStat[]>([]);
   const [loading, setLoading] = useState(true);
@@ -52,6 +66,7 @@ export function AdminTrafficTab() {
   // Device exclusion controls
   const [deviceExcluded, setDeviceExcluded] = useState<boolean>(() => isOwnTrafficExcluded());
   const [copiedLink, setCopiedLink] = useState(false);
+  const [copiedUtmKey, setCopiedUtmKey] = useState<string | null>(null);
 
   // Reclassification tool for today's mixed test visits
   const [showReclassify, setShowReclassify] = useState(false);
@@ -62,10 +77,12 @@ export function AdminTrafficTab() {
     null,
   );
 
-  const reviewLink = useMemo(() => {
-    if (typeof window === 'undefined') return 'https://versoborn.vercel.app/?modo=revision';
-    return `${window.location.origin}/?modo=revision`;
+  const siteOrigin = useMemo(() => {
+    if (typeof window === 'undefined') return 'https://versoborn.vercel.app';
+    return window.location.origin;
   }, []);
+
+  const reviewLink = `${siteOrigin}/?modo=revision`;
 
   const loadTraffic = async () => {
     setLoading(true);
@@ -97,6 +114,16 @@ export function AdminTrafficTab() {
       window.setTimeout(() => setCopiedLink(false), 2200);
     } catch {
       setCopiedLink(false);
+    }
+  };
+
+  const handleCopyUtmLink = async (key: string, utmValue: string) => {
+    try {
+      await navigator.clipboard.writeText(`${siteOrigin}/?utm_source=${utmValue}`);
+      setCopiedUtmKey(key);
+      window.setTimeout(() => setCopiedUtmKey(null), 2000);
+    } catch {
+      setCopiedUtmKey(null);
     }
   };
 
@@ -157,6 +184,28 @@ export function AdminTrafficTab() {
     [rows, rangeDays],
   );
 
+  const sourceBreakdown = useMemo(() => {
+    const items = TRAFFIC_SOURCE_META.map((meta) => {
+      const value = chartSeries.reduce((sum, day) => sum + (day[meta.key] ?? 0), 0);
+      return {
+        ...meta,
+        value,
+      };
+    });
+    const totalAttributed = items.reduce((s, item) => s + item.value, 0);
+    const ranked = [...items]
+      .sort((a, b) => b.value - a.value)
+      .map((item) => ({
+        ...item,
+        pct: totalAttributed > 0 ? Math.round((item.value / totalAttributed) * 100) : 0,
+      }));
+    return {
+      totalAttributed,
+      ranked,
+      activeCount: ranked.filter((x) => x.value > 0).length,
+    };
+  }, [chartSeries]);
+
   const funnel = useMemo(() => {
     const visits = chartSeries.reduce((s, d) => s + d.visits, 0);
     const catalog = chartSeries.reduce((s, d) => s + (d.catalogVisits ?? 0), 0);
@@ -216,6 +265,17 @@ export function AdminTrafficTab() {
     chartSeries.find((d) => d.dayKey === selectedDayKey) ??
     chartSeries[chartSeries.length - 1] ??
     null;
+
+  const selectedDaySources = useMemo(() => {
+    if (!selectedDay) return [];
+    return TRAFFIC_SOURCE_META.map((meta) => ({
+      label: meta.label,
+      value: selectedDay[meta.key] ?? 0,
+      textColor: meta.textColor,
+    }))
+      .filter((x) => x.value > 0)
+      .sort((a, b) => b.value - a.value);
+  }, [selectedDay]);
 
   const tableRows = useMemo(() => [...chartSeries].reverse(), [chartSeries]);
 
@@ -282,7 +342,7 @@ export function AdminTrafficTab() {
             <span>Tráfico real y embudo</span>
           </h2>
           <p className="text-xs text-[#B0B7CF] mt-0.5">
-            Visitas humanas reales separadas de tus revisiones propias y de crawlers/vistas previas (Facebook, WhatsApp, Google).
+            Visitas humanas reales separadas por plataforma de origen, excluyendo tus revisiones propias y bots/vistas previas.
           </p>
         </div>
 
@@ -558,6 +618,84 @@ export function AdminTrafficTab() {
         </div>
       </div>
 
+      {/* Platform / Traffic Source Breakdown */}
+      <section className="rounded-2xl bg-[#111526] border border-[#F4C96B]/16 p-5 flex flex-col gap-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h3 className="font-display text-base font-bold text-[#F9F4E8] inline-flex items-center gap-2">
+              <Globe2 className="w-4 h-4 text-[#F4C96B]" />
+              <span>Origen de las visitas ({rangeDays} días)</span>
+            </h3>
+            <p className="text-[11px] text-[#9EA6C2] mt-0.5">
+              Detecta desde qué plataforma llega cada visita real (Facebook, Instagram, TikTok, WhatsApp, YouTube, X, Telegram, Google o Directo).
+            </p>
+          </div>
+          <span className="text-[11px] text-[#B0B7CF] tabular-nums">
+            {formatCompactCount(sourceBreakdown.totalAttributed)} con origen registrado
+          </span>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-3">
+          {sourceBreakdown.ranked.map((item) => (
+            <div key={item.key} className="flex flex-col gap-1">
+              <div className="flex items-center justify-between text-xs tabular-nums">
+                <span className={`font-medium ${item.value > 0 ? 'text-[#F9F4E8]' : 'text-[#8C94B0]'}`}>
+                  {item.label}
+                </span>
+                <span className="inline-flex items-center gap-2">
+                  <strong className={item.value > 0 ? item.textColor : 'text-[#6D7590]'}>
+                    {formatCompactCount(item.value)}
+                  </strong>
+                  <span className="text-[#8C94B0] w-9 text-right">{item.pct}%</span>
+                </span>
+              </div>
+              <div className="h-2 w-full rounded-full bg-[#090B14] overflow-hidden border border-white/6">
+                <div
+                  className={`h-full rounded-full transition-all ${item.barColor}`}
+                  style={{ width: `${item.value > 0 ? Math.max(4, item.pct) : 0}%` }}
+                />
+              </div>
+            </div>
+          ))}
+        </div>
+
+        {/* Shareable tagged links so WhatsApp / TikTok attribution is 100% exact even when apps strip referrer */}
+        <div className="pt-3.5 border-t border-white/8 flex flex-col gap-2">
+          <div className="flex items-center gap-1.5 text-[11px] font-semibold text-[#D4DAEE]">
+            <Link2 className="w-3.5 h-3.5 text-[#F4C96B]" />
+            <span>Enlaces con etiqueta para tus redes (recomendado para WhatsApp y TikTok)</span>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            {TRAFFIC_SOURCE_META.filter((m) => m.utmValue !== null).map((meta) => {
+              const isCopied = copiedUtmKey === meta.key;
+              return (
+                <button
+                  key={meta.key}
+                  type="button"
+                  onClick={() => void handleCopyUtmLink(meta.key, meta.utmValue!)}
+                  className="min-h-[32px] px-2.5 rounded-lg bg-[#090B14] hover:bg-[#191F36] border border-white/12 text-[11px] text-[#D4DAEE] inline-flex items-center gap-1.5 cursor-pointer transition-colors"
+                >
+                  {isCopied ? (
+                    <>
+                      <Check className="w-3 h-3 text-[#7DF3B4]" />
+                      <span className="text-[#7DF3B4]">{meta.label} copiado</span>
+                    </>
+                  ) : (
+                    <>
+                      <Copy className="w-3 h-3 text-[#8C94B0]" />
+                      <span>{meta.label}</span>
+                    </>
+                  )}
+                </button>
+              );
+            })}
+          </div>
+          <p className="text-[11px] text-[#8C94B0]">
+            Nota: Facebook, Instagram y TikTok suelen detectarse solos al abrir el enlace dentro de su app; usar estos enlaces garantiza precisión exacta en WhatsApp, bio de TikTok o historias.
+          </p>
+        </div>
+      </section>
+
       {/* Funnel Section */}
       <section className="rounded-2xl bg-[#111526] border border-[#F4C96B]/16 p-5 flex flex-col gap-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
@@ -722,42 +860,54 @@ export function AdminTrafficTab() {
             </div>
 
             {selectedDay && (
-              <div className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl bg-[#090B14] border border-[#F4C96B]/14 text-xs">
-                <span className="font-semibold text-[#F9F4E8]">
-                  {formatDayShort(selectedDay.dayKey)}
-                </span>
-                <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[#D4DAEE] tabular-nums">
-                  <span>
-                    Visitas: <strong className="text-[#F4C96B]">{selectedDay.visits}</strong>
+              <div className="flex flex-col gap-2 px-3.5 py-2.5 rounded-xl bg-[#090B14] border border-[#F4C96B]/14 text-xs">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="font-semibold text-[#F9F4E8]">
+                    {formatDayShort(selectedDay.dayKey)}
                   </span>
-                  <span>
-                    Únicos: <strong className="text-[#7DF3B4]">{selectedDay.uniqueVisitors}</strong>
-                  </span>
-                  <span>
-                    Catálogo: <strong>{selectedDay.catalogVisits ?? 0}</strong>
-                  </span>
-                  <span>
-                    Obras: <strong>{selectedDay.workOpens ?? 0}</strong>
-                  </span>
-                  <span>
-                    Lecturas: <strong className="text-[#F28482]">{selectedDay.chapterReads ?? 0}</strong>
-                  </span>
-                  <span>
-                    Propias: <strong className="text-[#7AB8FF]">{selectedDay.internalVisits ?? 0}</strong>
-                  </span>
-                  <span>
-                    Bots: <strong>{selectedDay.botVisits ?? 0}</strong>
-                  </span>
-                  <span>
-                    Con cuenta: <strong>{selectedDay.signedInVisits}</strong>
-                  </span>
-                  <span>
-                    Móvil: <strong>{selectedDay.mobileVisits}</strong>
-                  </span>
-                  <span>
-                    PC: <strong>{selectedDay.desktopVisits}</strong>
-                  </span>
+                  <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[#D4DAEE] tabular-nums">
+                    <span>
+                      Visitas: <strong className="text-[#F4C96B]">{selectedDay.visits}</strong>
+                    </span>
+                    <span>
+                      Únicos: <strong className="text-[#7DF3B4]">{selectedDay.uniqueVisitors}</strong>
+                    </span>
+                    <span>
+                      Catálogo: <strong>{selectedDay.catalogVisits ?? 0}</strong>
+                    </span>
+                    <span>
+                      Obras: <strong>{selectedDay.workOpens ?? 0}</strong>
+                    </span>
+                    <span>
+                      Lecturas: <strong className="text-[#F28482]">{selectedDay.chapterReads ?? 0}</strong>
+                    </span>
+                    <span>
+                      Propias: <strong className="text-[#7AB8FF]">{selectedDay.internalVisits ?? 0}</strong>
+                    </span>
+                    <span>
+                      Bots: <strong>{selectedDay.botVisits ?? 0}</strong>
+                    </span>
+                    <span>
+                      Con cuenta: <strong>{selectedDay.signedInVisits}</strong>
+                    </span>
+                    <span>
+                      Móvil: <strong>{selectedDay.mobileVisits}</strong>
+                    </span>
+                    <span>
+                      PC: <strong>{selectedDay.desktopVisits}</strong>
+                    </span>
+                  </div>
                 </div>
+                {selectedDaySources.length > 0 && (
+                  <div className="pt-2 border-t border-white/8 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] tabular-nums">
+                    <span className="text-[#8C94B0]">Origen:</span>
+                    {selectedDaySources.map((src) => (
+                      <span key={src.label} className={src.textColor}>
+                        {src.label}: <strong>{src.value}</strong>
+                      </span>
+                    ))}
+                  </div>
+                )}
               </div>
             )}
           </>
@@ -784,6 +934,7 @@ export function AdminTrafficTab() {
                 <th className="py-2.5 px-4 font-semibold">Fecha</th>
                 <th className="py-2.5 px-2.5 font-semibold text-right">Visitas</th>
                 <th className="py-2.5 px-2.5 font-semibold text-right">Únicos</th>
+                <th className="py-2.5 px-2.5 font-semibold">Origen top</th>
                 <th className="py-2.5 px-2.5 font-semibold text-right">Catálogo</th>
                 <th className="py-2.5 px-2.5 font-semibold text-right">Obras</th>
                 <th className="py-2.5 px-2.5 font-semibold text-right">Lecturas</th>
@@ -798,6 +949,7 @@ export function AdminTrafficTab() {
               {tableRows.map((d) => {
                 const hasActivity =
                   d.visits > 0 || (d.internalVisits ?? 0) > 0 || (d.botVisits ?? 0) > 0;
+                const topSrc = getTopSourceForDay(d);
                 return (
                   <tr
                     key={d.dayKey}
@@ -811,6 +963,16 @@ export function AdminTrafficTab() {
                     </td>
                     <td className="py-2.5 px-2.5 text-right text-[#7DF3B4]">
                       {d.uniqueVisitors}
+                    </td>
+                    <td className="py-2.5 px-2.5 whitespace-nowrap">
+                      {topSrc ? (
+                        <span className={topSrc.textColor}>
+                          {topSrc.label}{' '}
+                          <span className="text-[#8C94B0]">({topSrc.count})</span>
+                        </span>
+                      ) : (
+                        <span className="text-[#6D7590]">—</span>
+                      )}
                     </td>
                     <td className="py-2.5 px-2.5 text-right">{d.catalogVisits ?? 0}</td>
                     <td className="py-2.5 px-2.5 text-right text-[#7AB8FF]">

@@ -1088,6 +1088,16 @@ service cloud.firestore {
           'catalogVisits',
           'workOpens',
           'chapterReads',
+          'sourceFacebook',
+          'sourceInstagram',
+          'sourceTiktok',
+          'sourceWhatsapp',
+          'sourceYoutube',
+          'sourceX',
+          'sourceTelegram',
+          'sourceGoogle',
+          'sourceDirect',
+          'sourceOther',
           'updatedAt'
         ])
         && incoming().dayKey == dayKey
@@ -1101,6 +1111,16 @@ service cloud.firestore {
         && isTrafficCreateCounter(incoming(), 'catalogVisits')
         && isTrafficCreateCounter(incoming(), 'workOpens')
         && isTrafficCreateCounter(incoming(), 'chapterReads')
+        && isTrafficCreateCounter(incoming(), 'sourceFacebook')
+        && isTrafficCreateCounter(incoming(), 'sourceInstagram')
+        && isTrafficCreateCounter(incoming(), 'sourceTiktok')
+        && isTrafficCreateCounter(incoming(), 'sourceWhatsapp')
+        && isTrafficCreateCounter(incoming(), 'sourceYoutube')
+        && isTrafficCreateCounter(incoming(), 'sourceX')
+        && isTrafficCreateCounter(incoming(), 'sourceTelegram')
+        && isTrafficCreateCounter(incoming(), 'sourceGoogle')
+        && isTrafficCreateCounter(incoming(), 'sourceDirect')
+        && isTrafficCreateCounter(incoming(), 'sourceOther')
         && (
           incoming().get('visits', 0) == 1
           || incoming().get('internalVisits', 0) == 1
@@ -1127,6 +1147,16 @@ service cloud.firestore {
               'catalogVisits',
               'workOpens',
               'chapterReads',
+              'sourceFacebook',
+              'sourceInstagram',
+              'sourceTiktok',
+              'sourceWhatsapp',
+              'sourceYoutube',
+              'sourceX',
+              'sourceTelegram',
+              'sourceGoogle',
+              'sourceDirect',
+              'sourceOther',
               'updatedAt'
             ])
             && (!('visits' in incoming()) || isValidCount(incoming().visits))
@@ -1139,6 +1169,16 @@ service cloud.firestore {
             && (!('catalogVisits' in incoming()) || isValidCount(incoming().catalogVisits))
             && (!('workOpens' in incoming()) || isValidCount(incoming().workOpens))
             && (!('chapterReads' in incoming()) || isValidCount(incoming().chapterReads))
+            && (!('sourceFacebook' in incoming()) || isValidCount(incoming().sourceFacebook))
+            && (!('sourceInstagram' in incoming()) || isValidCount(incoming().sourceInstagram))
+            && (!('sourceTiktok' in incoming()) || isValidCount(incoming().sourceTiktok))
+            && (!('sourceWhatsapp' in incoming()) || isValidCount(incoming().sourceWhatsapp))
+            && (!('sourceYoutube' in incoming()) || isValidCount(incoming().sourceYoutube))
+            && (!('sourceX' in incoming()) || isValidCount(incoming().sourceX))
+            && (!('sourceTelegram' in incoming()) || isValidCount(incoming().sourceTelegram))
+            && (!('sourceGoogle' in incoming()) || isValidCount(incoming().sourceGoogle))
+            && (!('sourceDirect' in incoming()) || isValidCount(incoming().sourceDirect))
+            && (!('sourceOther' in incoming()) || isValidCount(incoming().sourceOther))
             && incoming().updatedAt == request.time
           )
           || (
@@ -1155,6 +1195,16 @@ service cloud.firestore {
               'catalogVisits',
               'workOpens',
               'chapterReads',
+              'sourceFacebook',
+              'sourceInstagram',
+              'sourceTiktok',
+              'sourceWhatsapp',
+              'sourceYoutube',
+              'sourceX',
+              'sourceTelegram',
+              'sourceGoogle',
+              'sourceDirect',
+              'sourceOther',
               'updatedAt'
             ])
             && isTrafficCounterStep('visits')
@@ -1167,6 +1217,16 @@ service cloud.firestore {
             && isTrafficCounterStep('catalogVisits')
             && isTrafficCounterStep('workOpens')
             && isTrafficCounterStep('chapterReads')
+            && isTrafficCounterStep('sourceFacebook')
+            && isTrafficCounterStep('sourceInstagram')
+            && isTrafficCounterStep('sourceTiktok')
+            && isTrafficCounterStep('sourceWhatsapp')
+            && isTrafficCounterStep('sourceYoutube')
+            && isTrafficCounterStep('sourceX')
+            && isTrafficCounterStep('sourceTelegram')
+            && isTrafficCounterStep('sourceGoogle')
+            && isTrafficCounterStep('sourceDirect')
+            && isTrafficCounterStep('sourceOther')
             && incoming().updatedAt == request.time
           )
         );
