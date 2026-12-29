@@ -331,6 +331,14 @@ export interface DailyTrafficStat {
   updatedAt?: unknown;
 }
 
+export interface DailyReadCountryStat {
+  entryId: string;
+  dayKey: string;
+  countryCode: string;
+  reads: number;
+  updatedAt?: unknown;
+}
+
 export type BugReportStatus = 'pendiente' | 'en_revision' | 'resuelto' | 'descartado';
 
 export type BugReportScreen = 'bienvenida' | 'catalogo' | 'perfil_lector' | 'perfil_autor';

@@ -9,6 +9,7 @@ import {
   Filter,
   Globe2,
   Link2,
+  MapPin,
   Monitor,
   RefreshCw,
   ShieldCheck,
@@ -18,14 +19,17 @@ import {
 } from 'lucide-react';
 import {
   buildDailyTrafficSeries,
+  fetchReadCountries,
   fetchSiteTraffic,
+  getCountryFlag,
+  getCountryNameEs,
   getTrafficDayKey,
   isOwnTrafficExcluded,
   reclassifyVisitsAsInternal,
   setOwnTrafficExcluded,
   TRAFFIC_SOURCE_META,
 } from '../services/trafficService';
-import type { DailyTrafficStat } from '../types';
+import type { DailyReadCountryStat, DailyTrafficStat } from '../types';
 import { formatCompactCount } from '../utils/discoveryAlgorithm';
 
 type RangeDays = 7 | 14 | 30;
@@ -58,6 +62,7 @@ function getTopSourceForDay(day: DailyTrafficStat): { label: string; count: numb
 
 export function AdminTrafficTab() {
   const [rows, setRows] = useState<DailyTrafficStat[]>([]);
+  const [countryRows, setCountryRows] = useState<DailyReadCountryStat[]>([]);
   const [loading, setLoading] = useState(true);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [rangeDays, setRangeDays] = useState<RangeDays>(14);
@@ -88,8 +93,12 @@ export function AdminTrafficTab() {
     setLoading(true);
     setErrorMsg(null);
     try {
-      const list = await fetchSiteTraffic(60);
+      const [list, countries] = await Promise.all([
+        fetchSiteTraffic(60),
+        fetchReadCountries(200).catch(() => [] as DailyReadCountryStat[]),
+      ]);
       setRows(list);
+      setCountryRows(countries);
     } catch {
       setErrorMsg('No pudimos cargar las estadísticas de tráfico.');
     } finally {
@@ -276,6 +285,55 @@ export function AdminTrafficTab() {
       .filter((x) => x.value > 0)
       .sort((a, b) => b.value - a.value);
   }, [selectedDay]);
+
+  const countryBreakdown = useMemo(() => {
+    const validDays = new Set(chartSeries.map((d) => d.dayKey));
+    const totals = new Map<string, number>();
+    for (const item of countryRows) {
+      if (!validDays.has(item.dayKey)) continue;
+      totals.set(item.countryCode, (totals.get(item.countryCode) ?? 0) + item.reads);
+    }
+    const totalReads = Array.from(totals.values()).reduce((s, n) => s + n, 0);
+    const ranked = Array.from(totals.entries())
+      .map(([countryCode, reads]) => ({
+        countryCode,
+        name: getCountryNameEs(countryCode),
+        flag: getCountryFlag(countryCode),
+        reads,
+        pct: totalReads > 0 ? Math.round((reads / totalReads) * 100) : 0,
+      }))
+      .sort((a, b) => b.reads - a.reads);
+    return { totalReads, ranked };
+  }, [countryRows, chartSeries]);
+
+  const topCountryByDay = useMemo(() => {
+    const map = new Map<string, { countryCode: string; name: string; flag: string; reads: number }>();
+    for (const item of countryRows) {
+      const prev = map.get(item.dayKey);
+      if (!prev || item.reads > prev.reads) {
+        map.set(item.dayKey, {
+          countryCode: item.countryCode,
+          name: getCountryNameEs(item.countryCode),
+          flag: getCountryFlag(item.countryCode),
+          reads: item.reads,
+        });
+      }
+    }
+    return map;
+  }, [countryRows]);
+
+  const selectedDayCountries = useMemo(() => {
+    if (!selectedDay) return [];
+    return countryRows
+      .filter((r) => r.dayKey === selectedDay.dayKey && r.reads > 0)
+      .sort((a, b) => b.reads - a.reads)
+      .map((r) => ({
+        countryCode: r.countryCode,
+        name: getCountryNameEs(r.countryCode),
+        flag: getCountryFlag(r.countryCode),
+        reads: r.reads,
+      }));
+  }, [countryRows, selectedDay]);
 
   const tableRows = useMemo(() => [...chartSeries].reverse(), [chartSeries]);
 
@@ -696,6 +754,59 @@ export function AdminTrafficTab() {
         </div>
       </section>
 
+      {/* Reads by Country Section */}
+      <section className="rounded-2xl bg-[#111526] border border-[#F4C96B]/16 p-5 flex flex-col gap-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h3 className="font-display text-base font-bold text-[#F9F4E8] inline-flex items-center gap-2">
+              <MapPin className="w-4 h-4 text-[#F28482]" />
+              <span>Lecturas por país ({rangeDays} días)</span>
+            </h3>
+            <p className="text-[11px] text-[#9EA6C2] mt-0.5">
+              País estimado de cada lectura de capítulo (solo código de país agregado, sin guardar direcciones IP ni datos personales).
+            </p>
+          </div>
+          <span className="text-[11px] text-[#B0B7CF] tabular-nums">
+            {formatCompactCount(countryBreakdown.totalReads)} lecturas con país registrado
+          </span>
+        </div>
+
+        {countryBreakdown.ranked.length === 0 ? (
+          <p className="text-xs text-[#8C94B0] py-2">
+            Las lecturas por país comenzarán a aparecer cuando los lectores avancen dentro de un capítulo.
+          </p>
+        ) : (
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-3">
+            {countryBreakdown.ranked.map((item) => (
+              <div key={item.countryCode} className="flex flex-col gap-1">
+                <div className="flex items-center justify-between text-xs tabular-nums">
+                  <span className="font-medium text-[#F9F4E8] inline-flex items-center gap-2 min-w-0 truncate">
+                    <span aria-hidden="true" className="text-sm leading-none shrink-0">
+                      {item.flag}
+                    </span>
+                    <span className="truncate">{item.name}</span>
+                  </span>
+                  <span className="inline-flex items-center gap-2 shrink-0">
+                    <strong className="text-[#F28482]">{formatCompactCount(item.reads)}</strong>
+                    <span className="text-[#8C94B0] w-9 text-right">{item.pct}%</span>
+                  </span>
+                </div>
+                <div className="h-2 w-full rounded-full bg-[#090B14] overflow-hidden border border-white/6">
+                  <div
+                    className="h-full rounded-full transition-all bg-[#F28482]"
+                    style={{ width: `${Math.max(4, item.pct)}%` }}
+                  />
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+
+        <p className="text-[11px] text-[#8C94B0]">
+          Nota: este desglose comenzó a registrarse con esta actualización; las lecturas previas al cambio no incluyen país.
+        </p>
+      </section>
+
       {/* Funnel Section */}
       <section className="rounded-2xl bg-[#111526] border border-[#F4C96B]/16 p-5 flex flex-col gap-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
@@ -908,6 +1019,18 @@ export function AdminTrafficTab() {
                     ))}
                   </div>
                 )}
+                {selectedDayCountries.length > 0 && (
+                  <div className="pt-2 border-t border-white/8 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] tabular-nums">
+                    <span className="text-[#8C94B0]">Países (lecturas):</span>
+                    {selectedDayCountries.map((c) => (
+                      <span key={c.countryCode} className="text-[#F28482] inline-flex items-center gap-1">
+                        <span aria-hidden="true">{c.flag}</span>
+                        <span>{c.name}:</span>
+                        <strong>{c.reads}</strong>
+                      </span>
+                    ))}
+                  </div>
+                )}
               </div>
             )}
           </>
@@ -935,6 +1058,7 @@ export function AdminTrafficTab() {
                 <th className="py-2.5 px-2.5 font-semibold text-right">Visitas</th>
                 <th className="py-2.5 px-2.5 font-semibold text-right">Únicos</th>
                 <th className="py-2.5 px-2.5 font-semibold">Origen top</th>
+                <th className="py-2.5 px-2.5 font-semibold">País top</th>
                 <th className="py-2.5 px-2.5 font-semibold text-right">Catálogo</th>
                 <th className="py-2.5 px-2.5 font-semibold text-right">Obras</th>
                 <th className="py-2.5 px-2.5 font-semibold text-right">Lecturas</th>
@@ -950,6 +1074,7 @@ export function AdminTrafficTab() {
                 const hasActivity =
                   d.visits > 0 || (d.internalVisits ?? 0) > 0 || (d.botVisits ?? 0) > 0;
                 const topSrc = getTopSourceForDay(d);
+                const topCountry = topCountryByDay.get(d.dayKey) ?? null;
                 return (
                   <tr
                     key={d.dayKey}
@@ -969,6 +1094,17 @@ export function AdminTrafficTab() {
                         <span className={topSrc.textColor}>
                           {topSrc.label}{' '}
                           <span className="text-[#8C94B0]">({topSrc.count})</span>
+                        </span>
+                      ) : (
+                        <span className="text-[#6D7590]">—</span>
+                      )}
+                    </td>
+                    <td className="py-2.5 px-2.5 whitespace-nowrap">
+                      {topCountry ? (
+                        <span className="text-[#F28482] inline-flex items-center gap-1">
+                          <span aria-hidden="true">{topCountry.flag}</span>
+                          <span>{topCountry.name}</span>
+                          <span className="text-[#8C94B0]">({topCountry.reads})</span>
                         </span>
                       ) : (
                         <span className="text-[#6D7590]">—</span>

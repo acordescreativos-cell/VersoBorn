@@ -1287,6 +1287,56 @@ service cloud.firestore {
         );
     }
 
+    // === Aggregated Daily Chapter Reads by Country (Admin-only reads; NO PII; bounded +1 increments) ===
+    match /readCountries/{entryId} {
+      allow get, list, delete: if isSuperAdmin();
+
+      allow create: if entryId is string
+        && entryId.size() == 13
+        && entryId.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}_[A-Z]{2}$')
+        && incoming().keys().hasAll(['entryId', 'dayKey', 'countryCode', 'reads', 'updatedAt'])
+        && incoming().keys().hasOnly(['entryId', 'dayKey', 'countryCode', 'reads', 'updatedAt'])
+        && incoming().entryId == entryId
+        && isValidTrafficDayKey(incoming().dayKey)
+        && incoming().countryCode is string
+        && incoming().countryCode.size() == 2
+        && incoming().countryCode.matches('^[A-Z]{2}$')
+        && incoming().entryId == incoming().dayKey + '_' + incoming().countryCode
+        && incoming().reads is int
+        && incoming().reads == 1
+        && incoming().updatedAt == request.time;
+
+      allow update: if entryId is string
+        && entryId.size() == 13
+        && entryId.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}_[A-Z]{2}$')
+        && (
+          (
+            isSuperAdmin()
+            && incoming().entryId == existing().entryId
+            && incoming().dayKey == existing().dayKey
+            && incoming().countryCode == existing().countryCode
+            && incoming().diff(existing()).affectedKeys().hasOnly(['reads', 'updatedAt'])
+            && isValidCount(incoming().reads)
+            && incoming().updatedAt == request.time
+          )
+          || (
+            incoming().entryId == existing().entryId
+            && incoming().dayKey == existing().dayKey
+            && incoming().countryCode == existing().countryCode
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'entryId',
+              'dayKey',
+              'countryCode',
+              'reads',
+              'updatedAt'
+            ])
+            && incoming().reads is int
+            && incoming().reads == existing().reads + 1
+            && incoming().updatedAt == request.time
+          )
+        );
+    }
+
     // === Platform Bug Reports (Public Create / Superuser Read & Follow-up) ===
     match /bugReports/{reportId} {
       allow get, list, delete: if isSuperAdmin();

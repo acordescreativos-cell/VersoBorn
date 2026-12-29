@@ -10,16 +10,202 @@ import {
   updateDoc,
 } from 'firebase/firestore';
 import { db, handleFirestoreError, OperationType } from '../firebase';
-import type { DailyTrafficStat, TrafficSourceKey } from '../types';
+import type { DailyReadCountryStat, DailyTrafficStat, TrafficSourceKey } from '../types';
 import { ADMIN_HASH_ROUTE } from '../utils/admin';
 
 const SESSION_KEY = 'vb_visit_recorded_v1';
 const UNIQUE_DAY_KEY = 'vb_visit_unique_day_v1';
 const EXCLUDE_DEVICE_KEY = 'vb_exclude_own_traffic_v1';
 const SESSION_SOURCE_KEY = 'vb_traffic_source_v1';
+const SESSION_COUNTRY_KEY = 'vb_reader_country_v1';
 const FUNNEL_CATALOG_KEY = 'vb_funnel_catalog_v1';
 const FUNNEL_WORKS_KEY = 'vb_funnel_works_v1';
 const FUNNEL_EPISODES_KEY = 'vb_funnel_episodes_v1';
+const FUNNEL_COUNTRY_EPISODES_KEY = 'vb_funnel_country_episodes_v1';
+
+const COUNTRY_CODE_PATTERN = /^[A-Z]{2}$/;
+let countryLookupInFlight: Promise<string> | null = null;
+
+const TIMEZONE_TO_COUNTRY: Record<string, string> = {
+  'America/El_Salvador': 'SV',
+  'America/Guatemala': 'GT',
+  'America/Tegucigalpa': 'HN',
+  'America/Managua': 'NI',
+  'America/Costa_Rica': 'CR',
+  'America/Panama': 'PA',
+  'America/Belize': 'BZ',
+  'America/Mexico_City': 'MX',
+  'America/Monterrey': 'MX',
+  'America/Tijuana': 'MX',
+  'America/Cancun': 'MX',
+  'America/Merida': 'MX',
+  'America/Chihuahua': 'MX',
+  'America/Hermosillo': 'MX',
+  'America/Bogota': 'CO',
+  'America/Lima': 'PE',
+  'America/Santiago': 'CL',
+  'America/Argentina/Buenos_Aires': 'AR',
+  'America/Buenos_Aires': 'AR',
+  'America/Argentina/Cordoba': 'AR',
+  'America/Caracas': 'VE',
+  'America/Guayaquil': 'EC',
+  'America/La_Paz': 'BO',
+  'America/Asuncion': 'PY',
+  'America/Montevideo': 'UY',
+  'America/Santo_Domingo': 'DO',
+  'America/Puerto_Rico': 'PR',
+  'America/Havana': 'CU',
+  'America/Sao_Paulo': 'BR',
+  'America/Fortaleza': 'BR',
+  'America/Recife': 'BR',
+  'America/New_York': 'US',
+  'America/Chicago': 'US',
+  'America/Denver': 'US',
+  'America/Los_Angeles': 'US',
+  'America/Phoenix': 'US',
+  'America/Miami': 'US',
+  'America/Toronto': 'CA',
+  'America/Vancouver': 'CA',
+  'Europe/Madrid': 'ES',
+  'Atlantic/Canary': 'ES',
+  'Europe/Lisbon': 'PT',
+  'Europe/London': 'GB',
+  'Europe/Paris': 'FR',
+  'Europe/Berlin': 'DE',
+  'Europe/Rome': 'IT',
+  'Asia/Tokyo': 'JP',
+};
+
+let regionDisplayNames: Intl.DisplayNames | null | undefined;
+
+export function getCountryNameEs(code: string): string {
+  const normalized = code.trim().toUpperCase();
+  if (!COUNTRY_CODE_PATTERN.test(normalized) || normalized === 'ZZ') {
+    return 'Desconocido';
+  }
+  try {
+    if (regionDisplayNames === undefined) {
+      regionDisplayNames =
+        typeof Intl !== 'undefined' && typeof Intl.DisplayNames === 'function'
+          ? new Intl.DisplayNames(['es'], { type: 'region' })
+          : null;
+    }
+    return regionDisplayNames?.of(normalized) || normalized;
+  } catch {
+    return normalized;
+  }
+}
+
+export function getCountryFlag(code: string): string {
+  const normalized = code.trim().toUpperCase();
+  if (!COUNTRY_CODE_PATTERN.test(normalized) || normalized === 'ZZ') {
+    return '🌐';
+  }
+  try {
+    const first = 127397 + normalized.charCodeAt(0);
+    const second = 127397 + normalized.charCodeAt(1);
+    return String.fromCodePoint(first, second);
+  } catch {
+    return '🌐';
+  }
+}
+
+function fallbackCountryFromBrowser(): string {
+  try {
+    const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    if (tz && TIMEZONE_TO_COUNTRY[tz]) {
+      return TIMEZONE_TO_COUNTRY[tz];
+    }
+  } catch {
+    // Ignore Intl errors
+  }
+  try {
+    const langs =
+      navigator.languages && navigator.languages.length > 0
+        ? navigator.languages
+        : [navigator.language];
+    for (const lang of langs) {
+      if (!lang) continue;
+      const parts = lang.split(/[-_]/);
+      const region = parts.length >= 2 ? parts[1].toUpperCase() : '';
+      if (COUNTRY_CODE_PATTERN.test(region)) {
+        return region;
+      }
+    }
+  } catch {
+    // Ignore navigator errors
+  }
+  return 'ZZ';
+}
+
+/**
+ * Resolves the reader's 2-letter ISO country code without storing IP addresses or PII.
+ * Uses a lightweight CORS geo-country endpoint with a short timeout and falls back to timezone/locale.
+ */
+export async function resolveReaderCountryCode(): Promise<string> {
+  if (typeof window === 'undefined') return 'ZZ';
+
+  try {
+    const cached = window.sessionStorage.getItem(SESSION_COUNTRY_KEY);
+    if (cached && COUNTRY_CODE_PATTERN.test(cached)) {
+      return cached;
+    }
+  } catch {
+    // Ignore storage errors
+  }
+
+  if (countryLookupInFlight) return countryLookupInFlight;
+
+  countryLookupInFlight = (async () => {
+    let resolved = '';
+    const controller = typeof AbortController === 'function' ? new AbortController() : null;
+    const timeoutId =
+      controller !== null ? window.setTimeout(() => controller.abort(), 2500) : null;
+
+    try {
+      const resp = await fetch('https://get.geojs.io/v1/ip/country.json', {
+        method: 'GET',
+        signal: controller?.signal,
+        cache: 'force-cache',
+      });
+      if (resp.ok) {
+        const data = (await resp.json()) as { country?: unknown };
+        const code = typeof data?.country === 'string' ? data.country.trim().toUpperCase() : '';
+        if (COUNTRY_CODE_PATTERN.test(code)) {
+          resolved = code;
+        }
+      }
+    } catch {
+      // Fallback cleanly to timezone/locale when offline or blocked
+    } finally {
+      if (timeoutId !== null) window.clearTimeout(timeoutId);
+    }
+
+    if (!resolved) {
+      resolved = fallbackCountryFromBrowser();
+    }
+
+    if (resolved !== 'ZZ') {
+      try {
+        window.sessionStorage.setItem(SESSION_COUNTRY_KEY, resolved);
+      } catch {
+        // Ignore storage errors
+      }
+    }
+    return resolved;
+  })().finally(() => {
+    countryLookupInFlight = null;
+  });
+
+  return countryLookupInFlight;
+}
+
+export function warmUpReaderCountry(): void {
+  if (typeof window === 'undefined') return;
+  if (isBotUserAgent() || isOwnTrafficExcluded()) return;
+  if (window.location.hash === ADMIN_HASH_ROUTE) return;
+  void resolveReaderCountryCode();
+}
 
 let visitInFlight = false;
 
@@ -274,6 +460,8 @@ export function applyTrafficModeFromUrl(): void {
     }
     // Capture arrival source immediately before any in-app navigation alters URL/state
     detectTrafficSource();
+    // Warm up reader country code (non-blocking) for accurate read attribution
+    warmUpReaderCountry();
   } catch {
     // Ignore URL parse errors
   }
@@ -499,31 +687,58 @@ export async function recordWorkOpen(comicId: string): Promise<void> {
   }
 }
 
+async function recordCountryRead(dayKey: string, dedupeKey: string): Promise<void> {
+  if (hasSessionSetEntry(FUNNEL_COUNTRY_EPISODES_KEY, dedupeKey)) return;
+  const countryCode = await resolveReaderCountryCode();
+  const safeCode = COUNTRY_CODE_PATTERN.test(countryCode) ? countryCode : 'ZZ';
+  const entryId = `${dayKey}_${safeCode}`;
+
+  try {
+    await setDoc(
+      doc(db, 'readCountries', entryId),
+      {
+        entryId,
+        dayKey,
+        countryCode: safeCode,
+        reads: increment(1),
+        updatedAt: serverTimestamp(),
+      },
+      { merge: true },
+    );
+    addSessionSetEntry(FUNNEL_COUNTRY_EPISODES_KEY, dedupeKey);
+  } catch (err) {
+    console.warn('No se pudo registrar el país de la lectura:', err);
+  }
+}
+
 /**
  * Funnel Step 4: real visitor swiped past the cover and read actual chapter content
- * (deduped per episode per session).
+ * (deduped per episode per session). Also records aggregated country read count.
  */
 export async function recordChapterReadEvent(comicId: string, episodeId: string): Promise<void> {
   if (typeof window === 'undefined' || !comicId || !episodeId) return;
   if (isBotUserAgent() || isOwnTrafficExcluded()) return;
   if (window.location.hash === ADMIN_HASH_ROUTE) return;
   const dedupeKey = `${comicId}:${episodeId}`;
-  if (hasSessionSetEntry(FUNNEL_EPISODES_KEY, dedupeKey)) return;
-
   const dayKey = getTrafficDayKey();
-  try {
-    await setDoc(
-      doc(db, 'siteTraffic', dayKey),
-      {
-        ...buildBaseCountersPatch(dayKey),
-        chapterReads: increment(1),
-      },
-      { merge: true },
-    );
-    addSessionSetEntry(FUNNEL_EPISODES_KEY, dedupeKey);
-  } catch (err) {
-    console.warn('No se pudo registrar evento de lectura:', err);
+
+  if (!hasSessionSetEntry(FUNNEL_EPISODES_KEY, dedupeKey)) {
+    try {
+      await setDoc(
+        doc(db, 'siteTraffic', dayKey),
+        {
+          ...buildBaseCountersPatch(dayKey),
+          chapterReads: increment(1),
+        },
+        { merge: true },
+      );
+      addSessionSetEntry(FUNNEL_EPISODES_KEY, dedupeKey);
+    } catch (err) {
+      console.warn('No se pudo registrar evento de lectura:', err);
+    }
   }
+
+  await recordCountryRead(dayKey, dedupeKey);
 }
 
 /**
@@ -599,6 +814,31 @@ export async function fetchSiteTraffic(maxDocs = 60): Promise<DailyTrafficStat[]
       .sort((a, b) => b.dayKey.localeCompare(a.dayKey));
   } catch (error) {
     handleFirestoreError(error, OperationType.LIST, 'siteTraffic');
+  }
+}
+
+export async function fetchReadCountries(maxDocs = 200): Promise<DailyReadCountryStat[]> {
+  try {
+    const safeLimit = Math.max(20, Math.min(300, maxDocs));
+    const snap = await getDocs(query(collection(db, 'readCountries'), limit(safeLimit)));
+    return snap.docs
+      .map((d) => {
+        const raw = d.data() as Partial<DailyReadCountryStat>;
+        const dayKey = typeof raw.dayKey === 'string' ? raw.dayKey : '';
+        const countryCode =
+          typeof raw.countryCode === 'string' ? raw.countryCode.trim().toUpperCase() : 'ZZ';
+        return {
+          entryId: typeof raw.entryId === 'string' ? raw.entryId : d.id,
+          dayKey,
+          countryCode: COUNTRY_CODE_PATTERN.test(countryCode) ? countryCode : 'ZZ',
+          reads: typeof raw.reads === 'number' ? raw.reads : 0,
+          updatedAt: raw.updatedAt,
+        };
+      })
+      .filter((r) => r.dayKey.length === 10 && r.reads > 0)
+      .sort((a, b) => b.dayKey.localeCompare(a.dayKey) || b.reads - a.reads);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, 'readCountries');
   }
 }
 
