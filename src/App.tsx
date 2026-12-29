@@ -27,8 +27,15 @@ import { AuthorStudioView } from './components/AuthorStudioView';
 import { ComicReaderView } from './components/ComicReaderView';
 import { AdminConsoleView } from './components/AdminConsoleView';
 import { BugReportModal } from './components/BugReportModal';
+import { ThemeCustomizerButton } from './components/ThemeCustomizerButton';
 import { AtmosphereParticles } from './components/AtmosphereParticles';
 import { ADMIN_HASH_ROUTE, isSuperAdminEmail } from './utils/admin';
+import {
+  applyThemeToDocument,
+  loadThemePreferences,
+  saveThemePreferences,
+  type ThemePreferences,
+} from './utils/theme';
 import {
   applyTrafficModeFromUrl,
   isOwnTrafficExcluded,
@@ -53,6 +60,7 @@ function AppShell() {
   const [readerProfileReturnView, setReaderProfileReturnView] = useState<AppView>('catalog');
   const [toastMsg, setToastMsg] = useState<string | null>(null);
   const [bugReportScreen, setBugReportScreen] = useState<BugReportScreen | null>(null);
+  const [themePrefs, setThemePrefs] = useState<ThemePreferences>(() => loadThemePreferences());
 
   const pendingFavoriteRef = useRef<ComicWork | null>(null);
   const pendingFollowRef = useRef<AuthorProfile | null>(null);
@@ -68,6 +76,11 @@ function AppShell() {
       toastTimerRef.current = null;
     }, 3400);
   };
+
+  useEffect(() => {
+    applyThemeToDocument(themePrefs);
+    saveThemePreferences(themePrefs);
+  }, [themePrefs]);
 
   useEffect(() => {
     return () => {
@@ -572,26 +585,31 @@ function AppShell() {
           }}
         />
       )}
-      {view !== 'reader' && view !== 'admin' && (
-        <button
-          type="button"
-          onClick={() => {
-            const screen: BugReportScreen =
-              view === 'catalog'
-                ? 'catalogo'
-                : view === 'reader-profile'
-                  ? 'perfil_lector'
-                  : view === 'studio' || view === 'register'
-                    ? 'perfil_autor'
-                    : 'bienvenida';
-            setBugReportScreen(screen);
-          }}
-          aria-label="Reportar falla"
-          title="Reportar falla"
-          className="fixed right-3 bottom-[max(0.75rem,env(safe-area-inset-bottom))] sm:right-5 sm:bottom-5 z-[45] h-11 w-11 rounded-full bg-[#111526]/90 border border-[#F4C96B]/30 backdrop-blur-md text-[#F4C96B] hover:text-[#FF7B85] hover:border-[#DC323C]/55 hover:bg-[#191F36] shadow-lg shadow-black/45 flex items-center justify-center transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#F4C96B]"
-        >
-          <MessageSquareWarning className="w-5 h-5" />
-        </button>
+      {view !== 'reader' && (
+        <div className="fixed right-3 bottom-[max(0.75rem,env(safe-area-inset-bottom))] sm:right-5 sm:bottom-5 z-[45] flex items-center gap-2">
+          <ThemeCustomizerButton prefs={themePrefs} onChange={setThemePrefs} />
+          {view !== 'admin' && (
+            <button
+              type="button"
+              onClick={() => {
+                const screen: BugReportScreen =
+                  view === 'catalog'
+                    ? 'catalogo'
+                    : view === 'reader-profile'
+                      ? 'perfil_lector'
+                      : view === 'studio' || view === 'register'
+                        ? 'perfil_autor'
+                        : 'bienvenida';
+                setBugReportScreen(screen);
+              }}
+              aria-label="Reportar falla"
+              title="Reportar falla"
+              className="vb-theme-fab h-11 w-11 rounded-full backdrop-blur-md shadow-lg shadow-black/40 border flex items-center justify-center transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2"
+            >
+              <MessageSquareWarning className="w-5 h-5" />
+            </button>
+          )}
+        </div>
       )}
       {bugReportScreen !== null && (
         <BugReportModal

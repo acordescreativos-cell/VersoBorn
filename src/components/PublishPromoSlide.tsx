@@ -67,6 +67,7 @@ export function PublishPromoSlide({
 
   return (
     <section
+      data-vb-preserve-dark="true"
       className="relative w-full min-h-[100dvh] overflow-hidden bg-[#090B14] flex flex-col justify-between select-none"
       onTouchStart={handleTouchStart}
       onTouchMove={handleTouchMove}

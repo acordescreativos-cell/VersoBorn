@@ -191,6 +191,7 @@ export function HomeShowcaseSlide({
 
   return (
     <section
+      data-vb-preserve-dark="true"
       className="relative w-full h-[100dvh] overflow-hidden bg-[#090B14] select-none flex flex-col justify-between"
       onTouchStart={handleTouchStart}
       onTouchMove={handleTouchMove}
