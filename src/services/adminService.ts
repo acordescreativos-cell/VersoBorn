@@ -6,6 +6,8 @@ import {
   getDocs,
   limit,
   query,
+  type Query,
+  type DocumentData,
   serverTimestamp,
   setDoc,
   updateDoc,
@@ -33,17 +35,33 @@ export interface AdminSnapshotData {
   partialErrors?: string[];
 }
 
+async function getDocsWithQuotaRetry(q: Query<DocumentData>) {
+  try {
+    return await getDocs(q);
+  } catch (err) {
+    const code = (err as { code?: string } | undefined)?.code ?? '';
+    if (code === 'resource-exhausted') {
+      await new Promise((resolve) => globalThis.setTimeout(resolve, 750));
+      return await getDocs(q);
+    }
+    throw err;
+  }
+}
+
 export async function fetchAdminSnapshot(): Promise<AdminSnapshotData> {
   const [authorsRes, readersRes, comicsRes, noticesRes] = await Promise.allSettled([
-    getDocs(query(collection(db, 'authors'), limit(200))),
-    getDocs(query(collection(db, 'readers'), limit(200))),
-    getDocs(query(collection(db, 'comics'), limit(200))),
-    getDocs(query(collection(db, 'moderationNotices'), limit(200))),
+    getDocsWithQuotaRetry(query(collection(db, 'authors'), limit(200))),
+    getDocsWithQuotaRetry(query(collection(db, 'readers'), limit(200))),
+    getDocsWithQuotaRetry(query(collection(db, 'comics'), limit(200))),
+    getDocsWithQuotaRetry(query(collection(db, 'moderationNotices'), limit(200))),
   ]);
 
   const partialErrors: string[] = [];
   const labelFor = (name: string, reason: unknown) => {
     const code = (reason as { code?: string } | undefined)?.code;
+    if (code === 'resource-exhausted') {
+      return `${name} (límite temporal o cuota diaria de Firebase alcanzada)`;
+    }
     return code ? `${name} (${code})` : name;
   };
 

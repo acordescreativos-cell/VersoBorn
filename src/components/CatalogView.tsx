@@ -60,11 +60,11 @@ export function CatalogView({
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedTag, setSelectedTag] = useState<string | null>(null);
 
-  const loadCatalog = async () => {
+  const loadCatalog = async (forceRefresh = false) => {
     setLoading(true);
     setErrorMsg(null);
     try {
-      const data = await fetchPublishedComics(30);
+      const data = await fetchPublishedComics(30, forceRefresh);
       setComics(data);
     } catch {
       setErrorMsg('No pudimos cargar el catálogo en este momento.');
@@ -74,7 +74,7 @@ export function CatalogView({
   };
 
   useEffect(() => {
-    void loadCatalog();
+    void loadCatalog(false);
     if (!disableTrafficTracking) {
       void recordCatalogVisit();
     }
@@ -345,7 +345,7 @@ export function CatalogView({
             <p className="text-sm text-[#9E9BA3] max-w-xs mb-6">{errorMsg}</p>
             <button
               type="button"
-              onClick={() => void loadCatalog()}
+              onClick={() => void loadCatalog(true)}
               className="min-h-[48px] px-6 rounded-xl bg-[#1C1C23] hover:bg-[#25252F] text-[#F7F5F2] text-sm font-semibold inline-flex items-center gap-2 transition-colors cursor-pointer"
             >
               <RefreshCw className="w-4 h-4" />

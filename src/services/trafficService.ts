@@ -551,15 +551,8 @@ export async function recordSiteVisit(options: {
   const dayKey = getTrafficDayKey();
 
   try {
+    // Skip writing bot/crawler hits to Firestore so ad preview crawlers never contend on the daily counter doc
     if (isBotUserAgent()) {
-      await setDoc(
-        doc(db, 'siteTraffic', dayKey),
-        {
-          ...buildBaseCountersPatch(dayKey),
-          botVisits: increment(1),
-        },
-        { merge: true },
-      );
       try {
         window.sessionStorage.setItem(SESSION_KEY, '1');
       } catch {

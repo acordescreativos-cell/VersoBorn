@@ -767,8 +767,37 @@ export async function fetchPublishedComicsByAuthor(authorId: string): Promise<Co
   }
 }
 
-// === Mobile-resilient query timeout helper ===
+// === Mobile-resilient query timeout & quota-saving TTL cache ===
 const SDK_PUBLIC_READ_TIMEOUT_MS = 4500;
+const CATALOG_CACHE_TTL_MS = 3 * 60 * 1000;
+const EPISODES_CACHE_TTL_MS = 3 * 60 * 1000;
+const PANELS_CACHE_TTL_MS = 5 * 60 * 1000;
+
+interface CacheEntry<T> {
+  data: T;
+  expiresAt: number;
+}
+
+const publishedComicsCache = new Map<number, CacheEntry<ComicWork[]>>();
+const publishedComicsInFlight = new Map<number, Promise<ComicWork[]>>();
+const episodesCache = new Map<string, CacheEntry<ComicEpisode[]>>();
+const episodesInFlight = new Map<string, Promise<ComicEpisode[]>>();
+const panelsCache = new Map<string, CacheEntry<ComicPanel[]>>();
+const panelsInFlight = new Map<string, Promise<ComicPanel[]>>();
+
+export function invalidateComicCaches(comicId?: string): void {
+  publishedComicsCache.clear();
+  if (comicId) {
+    episodesCache.delete(comicId);
+    const prefix = `${comicId}:`;
+    for (const key of panelsCache.keys()) {
+      if (key.startsWith(prefix)) panelsCache.delete(key);
+    }
+  } else {
+    episodesCache.clear();
+    panelsCache.clear();
+  }
+}
 
 function withTimeout<T>(promise: Promise<T>, timeoutMs: number): Promise<T> {
   return new Promise<T>((resolve, reject) => {
@@ -789,29 +818,61 @@ function withTimeout<T>(promise: Promise<T>, timeoutMs: number): Promise<T> {
 }
 
 // === Comics & Text Stories ===
-export async function fetchPublishedComics(maxItems = 30): Promise<ComicWork[]> {
+export async function fetchPublishedComics(
+  maxItems = 30,
+  forceRefresh = false,
+): Promise<ComicWork[]> {
   const path = 'comics';
-  const q = query(collection(db, path), where('status', '==', 'published'), limit(maxItems));
+  const now = Date.now();
 
-  try {
-    const snap = await withTimeout(getDocsFromServer(q), SDK_PUBLIC_READ_TIMEOUT_MS);
-    if (snap.empty && snap.metadata.fromCache) {
-      throw new Error('Empty snapshot from cache');
+  if (!forceRefresh) {
+    const cached = publishedComicsCache.get(maxItems);
+    if (cached && cached.expiresAt > now) {
+      return cached.data;
     }
-    const items = snap.docs.map((d) => d.data() as ComicWork);
-    return items.sort((a, b) => {
-      const aSec = (a.createdAt as { seconds?: number } | undefined)?.seconds ?? 0;
-      const bSec = (b.createdAt as { seconds?: number } | undefined)?.seconds ?? 0;
-      return bSec - aSec;
-    });
-  } catch (sdkError) {
-    console.warn('SDK catálogo lento o no disponible en móvil; usando respaldo REST:', sdkError);
-    try {
-      return await fetchPublishedComicsRest(maxItems);
-    } catch (restError) {
-      handleFirestoreError(restError, OperationType.LIST, path);
-    }
+    const existing = publishedComicsInFlight.get(maxItems);
+    if (existing) return existing;
   }
+
+  const req = (async (): Promise<ComicWork[]> => {
+    const q = query(collection(db, path), where('status', '==', 'published'), limit(maxItems));
+
+    try {
+      const snap = await withTimeout(getDocsFromServer(q), SDK_PUBLIC_READ_TIMEOUT_MS);
+      if (snap.empty && snap.metadata.fromCache) {
+        throw new Error('Empty snapshot from cache');
+      }
+      const items = snap.docs
+        .map((d) => d.data() as ComicWork)
+        .sort((a, b) => {
+          const aSec = (a.createdAt as { seconds?: number } | undefined)?.seconds ?? 0;
+          const bSec = (b.createdAt as { seconds?: number } | undefined)?.seconds ?? 0;
+          return bSec - aSec;
+        });
+      publishedComicsCache.set(maxItems, {
+        data: items,
+        expiresAt: Date.now() + CATALOG_CACHE_TTL_MS,
+      });
+      return items;
+    } catch (sdkError) {
+      console.warn('SDK catálogo lento o no disponible en móvil; usando respaldo REST:', sdkError);
+      try {
+        const items = await fetchPublishedComicsRest(maxItems);
+        publishedComicsCache.set(maxItems, {
+          data: items,
+          expiresAt: Date.now() + CATALOG_CACHE_TTL_MS,
+        });
+        return items;
+      } catch (restError) {
+        handleFirestoreError(restError, OperationType.LIST, path);
+      }
+    } finally {
+      publishedComicsInFlight.delete(maxItems);
+    }
+  })();
+
+  publishedComicsInFlight.set(maxItems, req);
+  return req;
 }
 
 export async function fetchAuthorComics(authorId: string): Promise<ComicWork[]> {
@@ -908,6 +969,8 @@ export async function saveComic(input: SaveComicInput): Promise<ComicWork> {
       });
     }
 
+    invalidateComicCaches(comicId);
+
     if (input.status === 'published' && (isCreate || input.previousStatus === 'draft')) {
       await emitAuthorUpdate({
         authorId: input.author.authorId,
@@ -947,58 +1010,120 @@ export async function removeComic(comicId: string): Promise<void> {
   const path = `comics/${comicId}`;
   try {
     await deleteDoc(doc(db, 'comics', comicId));
+    invalidateComicCaches(comicId);
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
   }
 }
 
-export async function fetchComicEpisodes(comicId: string): Promise<ComicEpisode[]> {
+export async function fetchComicEpisodes(
+  comicId: string,
+  forceRefresh = false,
+): Promise<ComicEpisode[]> {
   const path = `comics/${comicId}/episodes`;
-  const q = query(
-    collection(db, 'comics', comicId, 'episodes'),
-    orderBy('number', 'asc'),
-    limit(50),
-  );
-  try {
-    const snap = await withTimeout(getDocsFromServer(q), SDK_PUBLIC_READ_TIMEOUT_MS);
-    if (snap.empty && snap.metadata.fromCache) {
-      throw new Error('Empty episodes snapshot from cache');
+  const now = Date.now();
+
+  if (!forceRefresh) {
+    const cached = episodesCache.get(comicId);
+    if (cached && cached.expiresAt > now) {
+      return cached.data;
     }
-    return snap.docs.map((d) => d.data() as ComicEpisode);
-  } catch (sdkError) {
-    console.warn('SDK episodios lento o no disponible; usando respaldo REST:', sdkError);
-    try {
-      return await fetchComicEpisodesRest(comicId);
-    } catch (restError) {
-      handleFirestoreError(restError, OperationType.LIST, path);
-    }
+    const existing = episodesInFlight.get(comicId);
+    if (existing) return existing;
   }
+
+  const req = (async (): Promise<ComicEpisode[]> => {
+    const q = query(
+      collection(db, 'comics', comicId, 'episodes'),
+      orderBy('number', 'asc'),
+      limit(50),
+    );
+    try {
+      const snap = await withTimeout(getDocsFromServer(q), SDK_PUBLIC_READ_TIMEOUT_MS);
+      if (snap.empty && snap.metadata.fromCache) {
+        throw new Error('Empty episodes snapshot from cache');
+      }
+      const items = snap.docs.map((d) => d.data() as ComicEpisode);
+      episodesCache.set(comicId, {
+        data: items,
+        expiresAt: Date.now() + EPISODES_CACHE_TTL_MS,
+      });
+      return items;
+    } catch (sdkError) {
+      console.warn('SDK episodios lento o no disponible; usando respaldo REST:', sdkError);
+      try {
+        const items = await fetchComicEpisodesRest(comicId);
+        episodesCache.set(comicId, {
+          data: items,
+          expiresAt: Date.now() + EPISODES_CACHE_TTL_MS,
+        });
+        return items;
+      } catch (restError) {
+        handleFirestoreError(restError, OperationType.LIST, path);
+      }
+    } finally {
+      episodesInFlight.delete(comicId);
+    }
+  })();
+
+  episodesInFlight.set(comicId, req);
+  return req;
 }
 
 export async function fetchEpisodePanels(
   comicId: string,
   episodeId: string,
+  forceRefresh = false,
 ): Promise<ComicPanel[]> {
   const path = `comics/${comicId}/episodes/${episodeId}/panels`;
-  const q = query(
-    collection(db, 'comics', comicId, 'episodes', episodeId, 'panels'),
-    orderBy('order', 'asc'),
-    limit(LIMITS.maxPanelsPerEpisode),
-  );
-  try {
-    const snap = await withTimeout(getDocsFromServer(q), SDK_PUBLIC_READ_TIMEOUT_MS);
-    if (snap.empty && snap.metadata.fromCache) {
-      throw new Error('Empty panels snapshot from cache');
+  const cacheKey = `${comicId}:${episodeId}`;
+  const now = Date.now();
+
+  if (!forceRefresh) {
+    const cached = panelsCache.get(cacheKey);
+    if (cached && cached.expiresAt > now) {
+      return cached.data;
     }
-    return snap.docs.map((d) => d.data() as ComicPanel);
-  } catch (sdkError) {
-    console.warn('SDK paneles lento o no disponible; usando respaldo REST:', sdkError);
-    try {
-      return await fetchEpisodePanelsRest(comicId, episodeId, LIMITS.maxPanelsPerEpisode);
-    } catch (restError) {
-      handleFirestoreError(restError, OperationType.LIST, path);
-    }
+    const existing = panelsInFlight.get(cacheKey);
+    if (existing) return existing;
   }
+
+  const req = (async (): Promise<ComicPanel[]> => {
+    const q = query(
+      collection(db, 'comics', comicId, 'episodes', episodeId, 'panels'),
+      orderBy('order', 'asc'),
+      limit(LIMITS.maxPanelsPerEpisode),
+    );
+    try {
+      const snap = await withTimeout(getDocsFromServer(q), SDK_PUBLIC_READ_TIMEOUT_MS);
+      if (snap.empty && snap.metadata.fromCache) {
+        throw new Error('Empty panels snapshot from cache');
+      }
+      const items = snap.docs.map((d) => d.data() as ComicPanel);
+      panelsCache.set(cacheKey, {
+        data: items,
+        expiresAt: Date.now() + PANELS_CACHE_TTL_MS,
+      });
+      return items;
+    } catch (sdkError) {
+      console.warn('SDK paneles lento o no disponible; usando respaldo REST:', sdkError);
+      try {
+        const items = await fetchEpisodePanelsRest(comicId, episodeId, LIMITS.maxPanelsPerEpisode);
+        panelsCache.set(cacheKey, {
+          data: items,
+          expiresAt: Date.now() + PANELS_CACHE_TTL_MS,
+        });
+        return items;
+      } catch (restError) {
+        handleFirestoreError(restError, OperationType.LIST, path);
+      }
+    } finally {
+      panelsInFlight.delete(cacheKey);
+    }
+  })();
+
+  panelsInFlight.set(cacheKey, req);
+  return req;
 }
 
 export interface CreateEpisodeInput {
@@ -1071,6 +1196,7 @@ export async function addComicEpisode(input: CreateEpisodeInput): Promise<ComicE
     });
 
     await batch.commit();
+    invalidateComicCaches(input.comicId);
 
     if (
       input.comicStatus === 'published' &&
@@ -1197,6 +1323,7 @@ export async function saveTextStoryBundle(
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     });
+    invalidateComicCaches(comicId);
 
     if (input.status === 'published') {
       await emitAuthorUpdate({
@@ -1345,6 +1472,7 @@ export async function saveComicArtBundle(
       });
     });
     await batch.commit();
+    invalidateComicCaches(comicId);
 
     if (input.status === 'published') {
       await emitAuthorUpdate({
@@ -1458,6 +1586,7 @@ export async function addComicArtEpisodeWithPanels(input: {
     });
 
     await batch.commit();
+    invalidateComicCaches(input.comicId);
 
     if (
       input.comicStatus === 'published' &&
@@ -1513,6 +1642,7 @@ export async function removeComicEpisode(
       updatedAt: serverTimestamp(),
     });
     await batch.commit();
+    invalidateComicCaches(comicId);
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
   }

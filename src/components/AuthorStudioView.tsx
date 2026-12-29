@@ -250,7 +250,7 @@ export function AuthorStudioView({
     setLoadingEpisodes(true);
     setErrorMsg(null);
     try {
-      const list = await fetchComicEpisodes(comic.comicId);
+      const list = await fetchComicEpisodes(comic.comicId, true);
       setEpisodes(list);
       const maxNum = list.reduce((acc, ep) => Math.max(acc, ep.number), 0);
       setEpNumber(maxNum + 1);
