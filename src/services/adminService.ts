@@ -6,8 +6,6 @@ import {
   getDocs,
   limit,
   query,
-  type Query,
-  type DocumentData,
   serverTimestamp,
   setDoc,
   updateDoc,
@@ -35,32 +33,22 @@ export interface AdminSnapshotData {
   partialErrors?: string[];
 }
 
-async function getDocsWithQuotaRetry(q: Query<DocumentData>) {
-  try {
-    return await getDocs(q);
-  } catch (err) {
-    const code = (err as { code?: string } | undefined)?.code ?? '';
-    if (code === 'resource-exhausted') {
-      await new Promise((resolve) => globalThis.setTimeout(resolve, 750));
-      return await getDocs(q);
-    }
-    throw err;
-  }
-}
-
 export async function fetchAdminSnapshot(): Promise<AdminSnapshotData> {
   const [authorsRes, readersRes, comicsRes, noticesRes] = await Promise.allSettled([
-    getDocsWithQuotaRetry(query(collection(db, 'authors'), limit(200))),
-    getDocsWithQuotaRetry(query(collection(db, 'readers'), limit(200))),
-    getDocsWithQuotaRetry(query(collection(db, 'comics'), limit(200))),
-    getDocsWithQuotaRetry(query(collection(db, 'moderationNotices'), limit(200))),
+    getDocs(query(collection(db, 'authors'), limit(200))),
+    getDocs(query(collection(db, 'readers'), limit(200))),
+    getDocs(query(collection(db, 'comics'), limit(200))),
+    getDocs(query(collection(db, 'moderationNotices'), limit(200))),
   ]);
 
   const partialErrors: string[] = [];
+  let sawQuotaExceeded = false;
   const labelFor = (name: string, reason: unknown) => {
     const code = (reason as { code?: string } | undefined)?.code;
-    if (code === 'resource-exhausted') {
-      return `${name} (límite temporal o cuota diaria de Firebase alcanzada)`;
+    const msg = reason instanceof Error ? reason.message : '';
+    if (code === 'resource-exhausted' || msg.includes('resource-exhausted') || msg.includes('Quota')) {
+      sawQuotaExceeded = true;
+      return name;
     }
     return code ? `${name} (${code})` : name;
   };
@@ -71,7 +59,23 @@ export async function fetchAdminSnapshot(): Promise<AdminSnapshotData> {
   if (noticesRes.status === 'rejected') partialErrors.push(labelFor('avisos', noticesRes.reason));
 
   if (partialErrors.length === 4) {
+    if (sawQuotaExceeded) {
+      throw new Error(
+        'Cuota diaria gratuita de Firebase alcanzada. Se reinicia automáticamente a medianoche (hora del Pacífico).',
+      );
+    }
     throw new Error(`No pudimos cargar las colecciones: ${partialErrors.join(', ')}`);
+  }
+
+  if (sawQuotaExceeded && partialErrors.length > 0) {
+    const onlyQuota = partialErrors.every((e) => !e.includes('('));
+    if (onlyQuota) {
+      partialErrors.splice(
+        0,
+        partialErrors.length,
+        `${partialErrors.join(', ')} (cuota diaria gratuita de Firebase alcanzada; se reinicia a medianoche, hora del Pacífico)`,
+      );
+    }
   }
 
   const authors =

@@ -542,12 +542,7 @@ export async function saveReadingProgress(
     return null;
   }
 
-  const rawCover = (input.comic.coverUrl ?? '').trim().slice(0, LIMITS.coverUrlMax);
-  const safeCover =
-    rawCover && (HTTPS_URL_PATTERN.test(rawCover) || DATA_IMAGE_PATTERN.test(rawCover))
-      ? rawCover
-      : '';
-
+  // Stop duplicating heavy base64 cover images in readingProgress (resolves from cached catalog in UI)
   const safePageKey = (input.pageKey || `page-${safeIndex}`).slice(0, 200);
   const payload: ReadingProgress = {
     comicId: input.comic.comicId,
@@ -555,7 +550,7 @@ export async function saveReadingProgress(
     title: safeTitle,
     authorName: safeAuthorName,
     genre: input.comic.genre,
-    coverUrl: safeCover,
+    coverUrl: '',
     episodeId: safeEpisodeId,
     episodeNumber: Math.max(0, Math.min(LIMITS.episodeNumberMax, Math.floor(input.episodeNumber))),
     episodeTitle: (input.episodeTitle ?? '').trim().slice(0, LIMITS.titleMax),
@@ -767,11 +762,12 @@ export async function fetchPublishedComicsByAuthor(authorId: string): Promise<Co
   }
 }
 
-// === Mobile-resilient query timeout & quota-saving TTL cache ===
+// === Mobile-resilient query timeout & quota-saving memory + localStorage cache ===
 const SDK_PUBLIC_READ_TIMEOUT_MS = 4500;
-const CATALOG_CACHE_TTL_MS = 3 * 60 * 1000;
-const EPISODES_CACHE_TTL_MS = 3 * 60 * 1000;
-const PANELS_CACHE_TTL_MS = 5 * 60 * 1000;
+const CATALOG_CACHE_TTL_MS = 15 * 60 * 1000;
+const EPISODES_CACHE_TTL_MS = 15 * 60 * 1000;
+const PANELS_CACHE_TTL_MS = 30 * 60 * 1000;
+const LOCAL_CACHE_PREFIX = 'vb_fs_cache_v1_';
 
 interface CacheEntry<T> {
   data: T;
@@ -785,18 +781,86 @@ const episodesInFlight = new Map<string, Promise<ComicEpisode[]>>();
 const panelsCache = new Map<string, CacheEntry<ComicPanel[]>>();
 const panelsInFlight = new Map<string, Promise<ComicPanel[]>>();
 
+function readLocalCache<T>(key: string, allowStale = false): T | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const raw = window.localStorage.getItem(LOCAL_CACHE_PREFIX + key);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as CacheEntry<T> | null;
+    if (!parsed || !('data' in parsed) || typeof parsed.expiresAt !== 'number') return null;
+    if (allowStale || parsed.expiresAt > Date.now()) {
+      return parsed.data;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+function writeLocalCache<T>(key: string, data: T, ttlMs: number): void {
+  if (typeof window === 'undefined') return;
+  try {
+    const entry: CacheEntry<T> = { data, expiresAt: Date.now() + ttlMs };
+    window.localStorage.setItem(LOCAL_CACHE_PREFIX + key, JSON.stringify(entry));
+  } catch {
+    // Ignore localStorage quota/privacy errors; in-memory cache still works
+  }
+}
+
+function removeLocalCacheByPrefix(prefix: string): void {
+  if (typeof window === 'undefined') return;
+  try {
+    const fullPrefix = LOCAL_CACHE_PREFIX + prefix;
+    const toRemove: string[] = [];
+    for (let i = 0; i < window.localStorage.length; i += 1) {
+      const k = window.localStorage.key(i);
+      if (k && k.startsWith(fullPrefix)) toRemove.push(k);
+    }
+    for (const k of toRemove) window.localStorage.removeItem(k);
+  } catch {
+    // Ignore
+  }
+}
+
+export function getCachedPublishedCoverMap(): Record<string, string> {
+  const map: Record<string, string> = {};
+  for (const entry of publishedComicsCache.values()) {
+    for (const c of entry.data) {
+      if (c.comicId && c.coverUrl) map[c.comicId] = c.coverUrl;
+    }
+  }
+  const stored = readLocalCache<ComicWork[]>('catalog_30', true);
+  if (Array.isArray(stored)) {
+    for (const c of stored) {
+      if (c?.comicId && c?.coverUrl && !map[c.comicId]) map[c.comicId] = c.coverUrl;
+    }
+  }
+  return map;
+}
+
 export function invalidateComicCaches(comicId?: string): void {
   publishedComicsCache.clear();
+  removeLocalCacheByPrefix('catalog_');
   if (comicId) {
     episodesCache.delete(comicId);
+    removeLocalCacheByPrefix(`episodes_${comicId}`);
     const prefix = `${comicId}:`;
     for (const key of panelsCache.keys()) {
       if (key.startsWith(prefix)) panelsCache.delete(key);
     }
+    removeLocalCacheByPrefix(`panels_${comicId}_`);
   } else {
     episodesCache.clear();
     panelsCache.clear();
+    removeLocalCacheByPrefix('episodes_');
+    removeLocalCacheByPrefix('panels_');
   }
+}
+
+function isQuotaError(err: unknown): boolean {
+  const code = (err as { code?: string } | undefined)?.code ?? '';
+  const msg = err instanceof Error ? err.message : String(err);
+  return code === 'resource-exhausted' || msg.includes('resource-exhausted') || msg.includes('Quota');
 }
 
 function withTimeout<T>(promise: Promise<T>, timeoutMs: number): Promise<T> {
@@ -823,12 +887,18 @@ export async function fetchPublishedComics(
   forceRefresh = false,
 ): Promise<ComicWork[]> {
   const path = 'comics';
+  const localKey = `catalog_${maxItems}`;
   const now = Date.now();
 
   if (!forceRefresh) {
     const cached = publishedComicsCache.get(maxItems);
     if (cached && cached.expiresAt > now) {
       return cached.data;
+    }
+    const stored = readLocalCache<ComicWork[]>(localKey, false);
+    if (stored && stored.length > 0) {
+      publishedComicsCache.set(maxItems, { data: stored, expiresAt: now + CATALOG_CACHE_TTL_MS });
+      return stored;
     }
     const existing = publishedComicsInFlight.get(maxItems);
     if (existing) return existing;
@@ -853,8 +923,15 @@ export async function fetchPublishedComics(
         data: items,
         expiresAt: Date.now() + CATALOG_CACHE_TTL_MS,
       });
+      writeLocalCache(localKey, items, CATALOG_CACHE_TTL_MS);
       return items;
     } catch (sdkError) {
+      if (isQuotaError(sdkError)) {
+        const stale =
+          publishedComicsCache.get(maxItems)?.data ?? readLocalCache<ComicWork[]>(localKey, true);
+        if (stale && stale.length > 0) return stale;
+        handleFirestoreError(sdkError, OperationType.LIST, path);
+      }
       console.warn('SDK catálogo lento o no disponible en móvil; usando respaldo REST:', sdkError);
       try {
         const items = await fetchPublishedComicsRest(maxItems);
@@ -862,8 +939,14 @@ export async function fetchPublishedComics(
           data: items,
           expiresAt: Date.now() + CATALOG_CACHE_TTL_MS,
         });
+        writeLocalCache(localKey, items, CATALOG_CACHE_TTL_MS);
         return items;
       } catch (restError) {
+        const stale =
+          publishedComicsCache.get(maxItems)?.data ?? readLocalCache<ComicWork[]>(localKey, true);
+        if (stale && stale.length > 0) {
+          return stale;
+        }
         handleFirestoreError(restError, OperationType.LIST, path);
       }
     } finally {
@@ -1021,12 +1104,18 @@ export async function fetchComicEpisodes(
   forceRefresh = false,
 ): Promise<ComicEpisode[]> {
   const path = `comics/${comicId}/episodes`;
+  const localKey = `episodes_${comicId}`;
   const now = Date.now();
 
   if (!forceRefresh) {
     const cached = episodesCache.get(comicId);
     if (cached && cached.expiresAt > now) {
       return cached.data;
+    }
+    const stored = readLocalCache<ComicEpisode[]>(localKey, false);
+    if (stored && stored.length > 0) {
+      episodesCache.set(comicId, { data: stored, expiresAt: now + EPISODES_CACHE_TTL_MS });
+      return stored;
     }
     const existing = episodesInFlight.get(comicId);
     if (existing) return existing;
@@ -1048,8 +1137,15 @@ export async function fetchComicEpisodes(
         data: items,
         expiresAt: Date.now() + EPISODES_CACHE_TTL_MS,
       });
+      writeLocalCache(localKey, items, EPISODES_CACHE_TTL_MS);
       return items;
     } catch (sdkError) {
+      if (isQuotaError(sdkError)) {
+        const stale =
+          episodesCache.get(comicId)?.data ?? readLocalCache<ComicEpisode[]>(localKey, true);
+        if (stale && stale.length > 0) return stale;
+        handleFirestoreError(sdkError, OperationType.LIST, path);
+      }
       console.warn('SDK episodios lento o no disponible; usando respaldo REST:', sdkError);
       try {
         const items = await fetchComicEpisodesRest(comicId);
@@ -1057,8 +1153,14 @@ export async function fetchComicEpisodes(
           data: items,
           expiresAt: Date.now() + EPISODES_CACHE_TTL_MS,
         });
+        writeLocalCache(localKey, items, EPISODES_CACHE_TTL_MS);
         return items;
       } catch (restError) {
+        const stale =
+          episodesCache.get(comicId)?.data ?? readLocalCache<ComicEpisode[]>(localKey, true);
+        if (stale && stale.length > 0) {
+          return stale;
+        }
         handleFirestoreError(restError, OperationType.LIST, path);
       }
     } finally {
@@ -1077,12 +1179,18 @@ export async function fetchEpisodePanels(
 ): Promise<ComicPanel[]> {
   const path = `comics/${comicId}/episodes/${episodeId}/panels`;
   const cacheKey = `${comicId}:${episodeId}`;
+  const localKey = `panels_${comicId}_${episodeId}`;
   const now = Date.now();
 
   if (!forceRefresh) {
     const cached = panelsCache.get(cacheKey);
     if (cached && cached.expiresAt > now) {
       return cached.data;
+    }
+    const stored = readLocalCache<ComicPanel[]>(localKey, false);
+    if (stored && stored.length > 0) {
+      panelsCache.set(cacheKey, { data: stored, expiresAt: now + PANELS_CACHE_TTL_MS });
+      return stored;
     }
     const existing = panelsInFlight.get(cacheKey);
     if (existing) return existing;
@@ -1104,8 +1212,15 @@ export async function fetchEpisodePanels(
         data: items,
         expiresAt: Date.now() + PANELS_CACHE_TTL_MS,
       });
+      writeLocalCache(localKey, items, PANELS_CACHE_TTL_MS);
       return items;
     } catch (sdkError) {
+      if (isQuotaError(sdkError)) {
+        const stale =
+          panelsCache.get(cacheKey)?.data ?? readLocalCache<ComicPanel[]>(localKey, true);
+        if (stale && stale.length > 0) return stale;
+        handleFirestoreError(sdkError, OperationType.LIST, path);
+      }
       console.warn('SDK paneles lento o no disponible; usando respaldo REST:', sdkError);
       try {
         const items = await fetchEpisodePanelsRest(comicId, episodeId, LIMITS.maxPanelsPerEpisode);
@@ -1113,8 +1228,14 @@ export async function fetchEpisodePanels(
           data: items,
           expiresAt: Date.now() + PANELS_CACHE_TTL_MS,
         });
+        writeLocalCache(localKey, items, PANELS_CACHE_TTL_MS);
         return items;
       } catch (restError) {
+        const stale =
+          panelsCache.get(cacheKey)?.data ?? readLocalCache<ComicPanel[]>(localKey, true);
+        if (stale && stale.length > 0) {
+          return stale;
+        }
         handleFirestoreError(restError, OperationType.LIST, path);
       }
     } finally {

@@ -99,8 +99,15 @@ export function AdminTrafficTab() {
       ]);
       setRows(list);
       setCountryRows(countries);
-    } catch {
-      setErrorMsg('No pudimos cargar las estadísticas de tráfico.');
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      if (msg.includes('resource-exhausted') || msg.includes('Quota')) {
+        setErrorMsg(
+          'Cuota diaria gratuita de Firebase alcanzada. Las estadísticas volverán a cargar cuando se reinicie a medianoche (hora del Pacífico).',
+        );
+      } else {
+        setErrorMsg('No pudimos cargar las estadísticas de tráfico.');
+      }
     } finally {
       setLoading(false);
     }

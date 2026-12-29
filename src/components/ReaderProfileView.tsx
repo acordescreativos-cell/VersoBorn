@@ -20,6 +20,7 @@ import {
   fetchAuthorNotifications,
   fetchFavoriteComics,
   fetchFollowedAuthors,
+  getCachedPublishedCoverMap,
   markFollowedAuthorsSeen,
   removeFavoriteComic,
   saveReaderProfile,
@@ -345,6 +346,9 @@ export function ReaderProfileView({
     const createdSec = (n.createdAt as { seconds?: number } | undefined)?.seconds ?? 0;
     return createdSec > (lastSeenByAuthor.get(n.authorId) ?? 0);
   }).length;
+
+  const cachedCoverMap = getCachedPublishedCoverMap();
+  const favCoverMap = new Map(favorites.map((f) => [f.comicId, f.coverUrl]));
 
   const progressList = Object.values(readingProgressMap).sort((a, b) => {
     const aSec = (a.updatedAt as { seconds?: number } | undefined)?.seconds ?? 0;
@@ -765,7 +769,12 @@ export function ReaderProfileView({
                             className="relative w-12 aspect-[9/16] rounded-md overflow-hidden bg-[#090B14] shrink-0 cursor-pointer"
                           >
                             <CoverArtwork
-                              src={item.coverUrl}
+                              src={
+                                item.coverUrl ||
+                                cachedCoverMap[item.comicId] ||
+                                favCoverMap.get(item.comicId) ||
+                                ''
+                              }
                               alt={item.title}
                               title={item.title}
                               author={item.authorName}

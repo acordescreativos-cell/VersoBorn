@@ -76,8 +76,8 @@ export async function testConnection(): Promise<void> {
   }
 }
 
-// Delay the diagnostic probe so it never competes with initial catalog or chapter loads on mobile 4G.
-if (typeof window !== 'undefined') {
+// Run the diagnostic probe only in local development so live visitors never burn an extra Firestore read on every load.
+if (typeof window !== 'undefined' && import.meta.env.DEV) {
   window.setTimeout(() => {
     void testConnection();
   }, 4500);
